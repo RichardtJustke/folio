@@ -228,6 +228,22 @@ Window {
         onErrorOccurred: msg => toast.show(msg || "Falha ao ejetar", true)
     }
 
+    // pendrive conectado: monta e abre numa aba nova, sem precisar de outro programa
+    VolumeWatcher {
+        onMounted: (path, name) => {
+            if (!win.visible) {
+                win.nav.reset(path)
+                win.show()
+            } else {
+                win.newTab(path)
+            }
+            win.raise()
+            win.requestActivate()
+            toast.show("“" + name + "” conectado")
+        }
+        onErrorOccurred: msg => toast.show(msg, true)
+    }
+
     // para onde voam os itens que vão para a Lixeira (o ícone dela na barra; canto da janela se a barra estiver oculta)
     function trashTarget() {
         const t = sidebar.targetFor(fileOps.trashDir)

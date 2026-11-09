@@ -2,6 +2,10 @@
 
 Cada mudança é uma nova versão (Alpha 0.N), registrada aqui e tagueada no git (`v0.N-alpha`).
 
+## Alpha 0.37
+- **Pendrive abre sozinho**: com o Folio aberto, conectar um pendrive ou cartão SD monta o volume (pelo UDisks2, sem senha) e abre numa aba nova, com o aviso "“NOME” conectado". Só reage a mídias removíveis; partições de discos internos continuam como estão.
+- Correção: o AppImage não compilava com o Qt 6.8 (chamada ambígua a `read()` no GitRepo).
+
 ## Alpha 0.36
 - **Converter e Mais** no menu do botão direito (aparece conforme o que está selecionado):
   - Imagens: converter para .png, .jpg ou .webp; reduzir para 50% ou 25% (usa o `magick`).
