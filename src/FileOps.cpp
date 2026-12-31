@@ -27,6 +27,8 @@
 
 namespace {
 
+bool hasApp(const QString &id); // definida junto da lista de apps, mais abaixo
+
 const QString kGnomeCopied = QStringLiteral("x-special/gnome-copied-files");
 constexpr qint64 kChunk = 1 << 20;
 constexpr int kMaxUndo = 50;
@@ -267,6 +269,16 @@ QString FileOps::undoLabel() const
 
 void FileOps::open(const QString &path)
 {
+    // o próprio Folio resolve o app padrão (mimeapps.list): o xdg-open, fora do GNOME/KDE, usa o
+    // xdg-mime, que ignora atalhos com Exec entre aspas (AppImages) e cai num app qualquer
+    const QFileInfo fi(path);
+    if (fi.isFile()) {
+        const auto id = defaultAppId(QMimeDatabase().mimeTypeForFile(fi).name());
+        if (!id.isEmpty() && hasApp(id)) {
+            openWithMany({fi.absoluteFilePath()}, id);
+            return;
+        }
+    }
     QProcess::startDetached("xdg-open", {path});
 }
 
@@ -368,7 +380,15 @@ void FileOps::dropUrls(const QList<QUrl> &urls, const QString &destDir)
         move = false;
     else if (mods & Qt::ShiftModifier)
         move = true;
-    transfer(sources, destDir, move);
+    // mover para a própria pasta não faz nada: não vale perguntar
+    if (move && std::all_of(sources.begin(), sources.end(), [&](const QString &s) {
+            return QFileInfo(s).absolutePath() == QDir::cleanPath(destDir);
+        }))
+        return;
+    if (m_confirmDrops)
+        emit dropRequested(sources, destDir, move);
+    else
+        transfer(sources, destDir, move);
 }
 
 int FileOps::askConflict(JobState &state, const QString &name, const QString &destDir, bool isDir)
@@ -915,6 +935,115 @@ const DesktopApp *findApp(const QString &id)
     return nullptr;
 }
 
+bool hasApp(const QString &id)
+{
+    return findApp(id) != nullptr;
+}
+
+QStringList currentDesktops()
+{
+    QStringList out;
+    for (const auto &d : qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(':', Qt::SkipEmptyParts))
+        out << d.toLower();
+    return out;
+}
+
+// arquivos mimeapps.list, do mais forte para o mais fraco (XDG MIME Applications spec)
+QStringList mimeappsFiles()
+{
+    QStringList dirs{QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)};
+    for (const auto &d : qEnvironmentVariable("XDG_CONFIG_DIRS", "/etc/xdg").split(':', Qt::SkipEmptyParts))
+        dirs << d;
+    dirs << QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/applications";
+    for (const auto &d : qEnvironmentVariable("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(':', Qt::SkipEmptyParts))
+        dirs << d + "/applications";
+    QStringList out;
+    for (const auto &d : dirs) {
+        for (const auto &desk : currentDesktops())
+            out << d + "/" + desk + "-mimeapps.list";
+        out << d + "/mimeapps.list";
+    }
+    return out;
+}
+
+QHash<QString, QStringList> readMimeappsSection(const QString &file, const QString &section)
+{
+    QHash<QString, QStringList> out;
+    QFile f(file);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
+        return out;
+    bool in = false;
+    while (!f.atEnd()) {
+        const auto line = QString::fromUtf8(f.readLine()).trimmed();
+        if (line.startsWith('[')) {
+            in = line == "[" + section + "]";
+            continue;
+        }
+        const auto eq = line.indexOf('=');
+        if (!in || eq <= 0 || line.startsWith('#'))
+            continue;
+        out.insert(line.left(eq).trimmed(), line.mid(eq + 1).split(';', Qt::SkipEmptyParts));
+    }
+    return out;
+}
+
+// troca (ou cria) "tipo=app" em [Default Applications] e põe o app na frente em [Added Associations],
+// preservando o resto do arquivo como está
+bool writeMimeappsDefault(const QString &file, const QString &mime, const QString &appId)
+{
+    QStringList lines;
+    {
+        QFile f(file);
+        if (f.open(QIODevice::ReadOnly | QIODevice::Text))
+            lines = QString::fromUtf8(f.readAll()).split('\n');
+    }
+    while (!lines.isEmpty() && lines.last().trimmed().isEmpty())
+        lines.removeLast();
+    const auto upsert = [&](const QString &section, const std::function<QString(const QString &)> &value) {
+        int start = -1, end = lines.size();
+        for (int i = 0; i < lines.size(); ++i) {
+            const auto t = lines.at(i).trimmed();
+            if (t == "[" + section + "]")
+                start = i;
+            else if (start >= 0 && t.startsWith('[')) {
+                end = i;
+                break;
+            }
+        }
+        if (start < 0) {
+            if (!lines.isEmpty())
+                lines << QString();
+            lines << "[" + section + "]" << mime + "=" + value({});
+            return;
+        }
+        for (int i = start + 1; i < end; ++i) {
+            const auto t = lines.at(i).trimmed();
+            const auto eq = t.indexOf('=');
+            if (eq > 0 && t.left(eq).trimmed() == mime) {
+                lines[i] = mime + "=" + value(t.mid(eq + 1));
+                return;
+            }
+        }
+        int at = end;
+        while (at > start + 1 && lines.at(at - 1).trimmed().isEmpty())
+            --at;
+        lines.insert(at, mime + "=" + value({}));
+    };
+    upsert(QStringLiteral("Default Applications"), [&](const QString &) { return appId; });
+    upsert(QStringLiteral("Added Associations"), [&](const QString &old) {
+        auto ids = old.split(';', Qt::SkipEmptyParts);
+        ids.removeAll(appId);
+        ids.prepend(appId);
+        return ids.join(';') + ';';
+    });
+    QSaveFile out(file);
+    QDir().mkpath(QFileInfo(file).absolutePath());
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Text))
+        return false;
+    out.write((lines.join('\n') + '\n').toUtf8());
+    return out.commit();
+}
+
 // %F/%U recebem todos os arquivos; %f/%u (ou nenhum código) abrem uma instância por arquivo
 QList<QStringList> expandExecMany(const QString &exec, const QStringList &paths)
 {
@@ -1129,17 +1258,31 @@ void FileOps::compress(const QStringList &paths, const QString &format)
         proc->start("tar", QStringList{"-czf", out, "-C", dir} + names);
 }
 
-void FileOps::extract(const QString &archive)
+void FileOps::extractAll(const QStringList &archives, const QString &destParent)
+{
+    if (archives.isEmpty())
+        return;
+    if (m_busy) {
+        emit errorOccurred(QStringLiteral("Aguarde a operação atual terminar"));
+        return;
+    }
+    m_extractQueue = archives.mid(1);
+    m_extractDest = destParent;
+    extract(archives.first(), destParent);
+}
+
+void FileOps::extract(const QString &archive, const QString &destParent)
 {
     const QFileInfo fi(archive);
+    const auto parent = destParent.isEmpty() ? fi.absolutePath() : QDir::cleanPath(destParent);
     QString base = fi.completeBaseName();
     if (base.endsWith(".tar"))
         base.chop(4);
     if (base.isEmpty())
         base = fi.fileName();
-    QString dest = fi.absolutePath() + "/" + base;
+    QString dest = parent + "/" + base;
     for (int n = 2; QFileInfo::exists(dest); ++n)
-        dest = fi.absolutePath() + QStringLiteral("/%1 %2").arg(base).arg(n);
+        dest = parent + QStringLiteral("/%1 %2").arg(base).arg(n);
     if (!QDir().mkpath(dest)) {
         emit errorOccurred(QStringLiteral("Não foi possível criar a pasta de destino"));
         return;
@@ -1174,8 +1317,13 @@ void FileOps::extract(const QString &archive)
         if (st == QProcess::NormalExit && code == 0) {
             pushUndo(UndoKind::Mkdir, {{QFileInfo(dest).absolutePath(), dest}});
             emit finished(QStringLiteral("Extraído em “%1”").arg(QFileInfo(dest).fileName()));
+            if (!m_extractQueue.isEmpty()) {
+                const auto next = m_extractQueue.takeFirst();
+                extract(next, m_extractDest);
+            }
         } else {
             QDir(dest).removeRecursively();
+            m_extractQueue.clear(); // falhou: não segue com os outros
             const bool password = out.contains("password", Qt::CaseInsensitive) || out.contains("encrypted", Qt::CaseInsensitive);
             emit errorOccurred(password ? QStringLiteral("Arquivo protegido por senha: extraia pelo terminal ou por outro programa")
                                         : QStringLiteral("Falha ao extrair"));
@@ -1233,6 +1381,20 @@ QVariantList FileOps::openWithApps(const QString &path) const
 
 QString FileOps::defaultAppId(const QString &mime) const
 {
+    // mimeapps.list na ordem da especificação; vale o primeiro app instalado. Sem escolha para o tipo
+    // exato, tenta os tipos-pai (ex.: text/x-python herda o padrão de text/plain), como o GIO
+    const auto m = QMimeDatabase().mimeTypeForName(mime);
+    QStringList chain{mime};
+    if (m.isValid())
+        chain << m.allAncestors();
+    for (const auto &file : mimeappsFiles()) {
+        const auto defaults = readMimeappsSection(file, QStringLiteral("Default Applications"));
+        for (const auto &t : chain)
+            for (const auto &id : defaults.value(t))
+                if (hasApp(id))
+                    return id;
+    }
+    // ninguém escolheu: o que o sistema sugere (mimeinfo.cache)
     QProcess p;
     p.start("xdg-mime", {"query", "default", mime});
     if (!p.waitForFinished(1500))
@@ -1253,10 +1415,21 @@ QString FileOps::defaultAppName(const QString &mime) const
 
 bool FileOps::setDefaultApp(const QString &mime, const QString &appId)
 {
-    if (QProcess::execute("xdg-mime", {"default", appId, mime}) == 0)
-        return true;
-    emit errorOccurred(QStringLiteral("Não foi possível definir o aplicativo padrão"));
-    return false;
+    // grava em ~/.config/mimeapps.list e também em <desktop>-mimeapps.list, se ele existir e já
+    // definir esse tipo (senão a escolha antiga, de prioridade maior, continuaria valendo)
+    const auto config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    QStringList targets{config + "/mimeapps.list"};
+    for (const auto &desk : currentDesktops()) {
+        const auto f = config + "/" + desk + "-mimeapps.list";
+        if (readMimeappsSection(f, QStringLiteral("Default Applications")).contains(mime))
+            targets.prepend(f);
+    }
+    for (const auto &f : targets)
+        if (!writeMimeappsDefault(f, mime, appId)) {
+            emit errorOccurred(QStringLiteral("Não foi possível definir o aplicativo padrão"));
+            return false;
+        }
+    return true;
 }
 
 void FileOps::openWith(const QString &path, const QString &appId)

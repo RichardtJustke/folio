@@ -28,11 +28,12 @@ Settings::Settings(QObject *parent) : QObject(parent)
     m_accent = c.value("accent").toString(m_accent);
     m_opacity = qBound(0.3, c.value("backgroundOpacity").toDouble(m_opacity), 1.0);
     m_radius = qBound(0, c.value("cornerRadius").toInt(m_radius), 28);
-    m_iconSize = qBound(40, c.value("iconSize").toInt(m_iconSize), 140);
+    m_iconSize = qBound(40, c.value("iconSize").toInt(m_iconSize), 256);
     m_fontSize = qBound(10, c.value("fontSize").toInt(m_fontSize), 18);
     m_controls = c.value("windowControls").toString(m_controls);
     m_sidebar = c.value("sidebarMode").toString(m_sidebar);
     m_singleClick = c.value("singleClick").toBool(m_singleClick);
+    m_confirmDrop = c.value("confirmDrop").toBool(m_confirmDrop);
     m_confirmTrash = c.value("confirmTrash").toBool(m_confirmTrash);
     m_listPreviews = c.value("showPreviewsInList").toBool(m_listPreviews);
     m_terminal = c.value("terminal").toString();
@@ -171,11 +172,12 @@ void Settings::setTheme(const QString &v) { set(m_theme, v, "theme"); }
 void Settings::setAccent(const QString &v) { if (QColor::isValidColorName(v)) set(m_accent, v, "accent"); }
 void Settings::setBackgroundOpacity(qreal v) { set(m_opacity, qBound(0.3, v, 1.0), "backgroundOpacity"); }
 void Settings::setCornerRadius(int v) { set(m_radius, qBound(0, v, 28), "cornerRadius"); }
-void Settings::setIconSize(int v) { set(m_iconSize, qBound(40, v, 140), "iconSize"); }
+void Settings::setIconSize(int v) { set(m_iconSize, qBound(40, v, 256), "iconSize"); }
 void Settings::setFontSize(int v) { set(m_fontSize, qBound(10, v, 18), "fontSize"); }
 void Settings::setWindowControls(const QString &v) { set(m_controls, v, "windowControls"); }
 void Settings::setSidebarMode(const QString &v) { set(m_sidebar, v, "sidebarMode"); }
 void Settings::setSingleClick(bool v) { set(m_singleClick, v, "singleClick"); }
+void Settings::setConfirmDrop(bool v) { set(m_confirmDrop, v, "confirmDrop"); }
 void Settings::setConfirmTrash(bool v) { set(m_confirmTrash, v, "confirmTrash"); }
 void Settings::setShowPreviewsInList(bool v) { set(m_listPreviews, v, "showPreviewsInList"); }
 void Settings::setTerminal(const QString &v) { set(m_terminal, v, "terminal"); }

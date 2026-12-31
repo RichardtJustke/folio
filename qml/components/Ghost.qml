@@ -37,23 +37,31 @@ Item {
     SequentialAnimation {
         id: anim
         PauseAnimation { duration: Theme.dur(root.delay) }
+        NumberAnimation { // levanta do lugar antes de voar
+            target: root; property: "scale"; to: root.flying ? 1.3 : 1
+            duration: Theme.dur(root.flying ? 160 : 1); easing.type: Easing.OutBack
+        }
         ParallelAnimation {
             // eixos com curvas diferentes desenham um arco em vez de uma reta
             NumberAnimation {
                 target: root; property: "x"; to: root.toX - root.size / 2
-                duration: Theme.dur(root.flying ? 540 : 1); easing.type: Easing.OutCubic
+                duration: Theme.dur(root.flying ? 680 : 1); easing.type: Easing.InOutSine
             }
             NumberAnimation {
                 target: root; property: "y"; to: root.toY - root.size / 2
-                duration: Theme.dur(root.flying ? 540 : 1); easing.type: Easing.InCubic
+                duration: Theme.dur(root.flying ? 680 : 1); easing.type: Easing.InBack
             }
             NumberAnimation {
-                target: root; property: "scale"; to: root.flying ? 0.2 : 0.55
-                duration: Theme.dur(root.flying ? 540 : 260); easing.type: Easing.InOutQuad
+                target: root; property: "rotation"; to: root.flying ? 14 : 0
+                duration: Theme.dur(680)
+            }
+            NumberAnimation {
+                target: root; property: "scale"; to: root.flying ? 0.25 : 0.55
+                duration: Theme.dur(root.flying ? 680 : 260); easing.type: Easing.InCubic
             }
             SequentialAnimation {
-                PauseAnimation { duration: Theme.dur(root.flying ? 320 : 40) }
-                NumberAnimation { target: root; property: "opacity"; to: 0; duration: Theme.dur(root.flying ? 220 : 220) }
+                PauseAnimation { duration: Theme.dur(root.flying ? 540 : 40) }
+                NumberAnimation { target: root; property: "opacity"; to: 0; duration: Theme.dur(root.flying ? 140 : 220) }
             }
         }
         ScriptAction { script: { root.arrived(); root.destroy() } }

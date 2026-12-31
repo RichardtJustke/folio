@@ -40,15 +40,24 @@ public:
     Q_INVOKABLE QVariantList smartFolders() const;
     Q_INVOKABLE QVariantList quickAccess() const; // pastas fixadas: [{name, path, glyph, removable}]
     Q_INVOKABLE QVariantList drives() const; // [{name, path, icon, free, total}] — sistema + volumes do usuário
+    // volume ainda não montado (lugar "folio:mount:<objeto UDisks2>"): monta e avisa mounted(path)
+    Q_INVOKABLE void mount(const QString &objectPath);
 
 signals:
     void errorOccurred(const QString &message);
+    void mounted(const QString &path);
+    void busyChanged(const QString &label);
+
+private slots:
+    void onUdisksChanged();
 
 private:
     QList<Place> loadStandard() const;
     QList<Place> loadFavorites() const;
     QList<Place> loadVolumes() const;
     QList<Place> loadCloud() const;
+    QList<Place> loadUnmounted() const;
+    QList<Place> loadServers() const;
     void saveFavorites(const QList<Place> &favs);
 
     QList<Place> m_places;

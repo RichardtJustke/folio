@@ -269,6 +269,7 @@ Window {
                 ops: ops
                 places: places
                 focus: true
+                cleanupAvailable: false
                 onActivate: entry => win.activate(entry)
                 onEnterArchive: path => {}
                 onNewFolder: { const p = ops.createFolder(fm.path); if (p) { fm.selectPath(p); fm.renamingPath = p } }

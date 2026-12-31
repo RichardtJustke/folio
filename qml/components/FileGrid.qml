@@ -47,6 +47,9 @@ Item {
     signal renameMany(var paths)
     signal promptSelectPattern
     signal openTerminalHere(string dir)
+    signal extractTo(var paths)
+    signal openCleanup
+    property bool cleanupAvailable: true // o seletor de arquivos não tem essa página
 
     function openItemMenu() { itemMenu.popup() }
 
@@ -164,7 +167,10 @@ Item {
     // target: o FileInteraction da pasta onde soltou (os itens voam até ela)
     function handleDrop(drop, dest, target) {
         if (!drop.hasUrls) return
-        if (target && Theme.motion) {
+        // ponto de destino na janela: a confirmação (no Main) anima os itens até ele
+        ops.dropPoint = target ? target.mapToItem(null, target.width / 2, listMode ? target.height / 2 : Theme.iconSize / 2 + 12)
+                               : root.mapToItem(null, drop.x, drop.y)
+        if (target && Theme.motion && !ops.confirmDrops) {
             const paths = drop.urls.map(u => decodeURIComponent(u.toString().replace(/^file:\/\//, "")))
                                    .filter(p => p !== dest && liveTiles[p])
             const items = ghostItems(paths)
@@ -271,6 +277,12 @@ Item {
                 opacity: sb.active ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: 200 } }
             }
+        }
+
+        WheelHandler { // Ctrl+roda: tamanho dos ícones
+            acceptedModifiers: Qt.ControlModifier
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: e => Settings.iconSize = Settings.iconSize + (e.angleDelta.y > 0 ? 12 : -12)
         }
 
         // fundo: limpa seleção, menu de contexto e seleção por retângulo
@@ -430,9 +442,19 @@ Item {
         contentItem: Rectangle { implicitHeight: 1; color: Theme.border }
     }
 
+    readonly property bool inArchive: fileModel.path.includes("::")
+    readonly property bool onlyArchives: selection.length > 0 && !fileModel.isTrash && !inArchive
+                                         && selection.every(p => ops.isArchive(p))
+
+    // menu curto: o dia a dia à vista, o resto em "Compactar", "Converter" e "Mais opções"
     GlassMenu {
         id: itemMenu
         GlassMenuItem { text: "Abrir"; onTriggered: root.openSelection() }
+        GlassMenuItem {
+            text: "Abrir com"; submenu: true
+            visible: root.selection.length > 0 && !root.fileModel.isTrash && !root.inArchive && !root.singleDir
+            onTriggered: { openWithMenu.apps = root.ops.openWithApps(root.selection[0]); openWithMenu.popup() }
+        }
         GlassMenuItem {
             text: "Abrir em Nova Aba"
             visible: root.singleDir
@@ -440,53 +462,44 @@ Item {
         }
         GlassMenuItem {
             text: "Mostrar na Pasta"
-            visible: root.showLocation && root.selection.length === 1
+            visible: (root.showLocation || root.fileModel.path === "folio:recent") && root.selection.length === 1
             onTriggered: root.revealInFolder(root.selection[0])
         }
-        GlassMenuItem {
-            text: "Entrar no arquivo"
-            visible: root.selection.length === 1 && root.currentEntry.isArchive === true
-            onTriggered: root.enterArchive(root.selection[0])
-        }
-        GlassMenuItem {
-            text: "Extrair Aqui"
-            visible: root.fileModel.path.includes("::")
-            onTriggered: root.ops.extract(root.fileModel.path.section("::", 0, 0))
-        }
-        GlassMenuItem {
-            text: "Abrir com"
-            visible: root.selection.length > 0 && !root.fileModel.isTrash && !root.fileModel.path.includes("::")
-            onTriggered: { openWithMenu.apps = root.ops.openWithApps(root.selection[0]); openWithMenu.popup() }
-        }
-        GlassMenuItem {
-            text: "Executar"
-            visible: root.selection.length === 1 && !root.fileModel.isTrash && root.ops.canRun(root.selection[0])
-            onTriggered: root.ops.run(root.selection[0])
-        }
-        GlassMenuItem {
-            text: "Abrir como Administrador"
-            visible: root.selection.length === 1 && !root.fileModel.isTrash && !root.fileModel.path.includes("::")
-            onTriggered: root.ops.openAsAdmin(root.selection[0])
-        }
-        GlassMenuItem {
-            text: "Abrir Terminal Aqui"
-            visible: root.singleDir && !root.fileModel.isTrash
-            onTriggered: root.openTerminalHere(root.selection[0])
-        }
-        GlassMenuItem { text: "Visualização Rápida"; onTriggered: root.quickLook() }
-        Separator { visible: !root.fileModel.isTrash }
-        TagMenuItem {
-            visible: !root.fileModel.isTrash
-            paths: root.selection
-            ops: root.ops
-            revision: root.fileModel.revision
-            onChanged: root.fileModel.reload()
-        }
+        GlassMenuItem { text: "Visualização Rápida"; shortcut: Theme.keyFor("quickLook", "Espaço"); onTriggered: root.quickLook() }
         Separator {}
         GlassMenuItem {
-            text: "Restaurar"
-            visible: root.fileModel.isTrash
-            onTriggered: root.ops.restoreFromTrash(root.selection)
+            text: "Extrair Aqui"
+            visible: root.onlyArchives || root.inArchive
+            onTriggered: root.inArchive ? root.ops.extract(root.fileModel.path.section("::", 0, 0))
+                                        : root.ops.extractAll(root.selection)
+        }
+        GlassMenuItem {
+            text: "Extrair para…"
+            visible: root.onlyArchives || root.inArchive
+            onTriggered: root.extractTo(root.inArchive ? [root.fileModel.path.section("::", 0, 0)] : root.selection)
+        }
+        GlassMenuItem {
+            text: "Compactar"; submenu: true
+            visible: !root.fileModel.isTrash && !root.inArchive
+            onTriggered: compressMenu.popup()
+        }
+        GlassMenuItem {
+            text: "Converter"; submenu: true
+            visible: root.selection.length > 0 && !root.fileModel.isTrash && !root.inArchive && mediaMenu.kinds(root.selection).any
+            onTriggered: mediaMenu.popup()
+        }
+        Separator {}
+        GlassMenuItem { text: "Copiar"; onTriggered: root.ops.copy(root.selection) }
+        GlassMenuItem { text: "Recortar"; visible: !root.fileModel.isTrash; onTriggered: root.ops.cut(root.selection) }
+        GlassMenuItem {
+            text: "Colar na Pasta"
+            visible: root.singleDir && !root.fileModel.isTrash && root.ops.canPaste
+            onTriggered: root.ops.paste(root.selection[0])
+        }
+        GlassMenuItem {
+            text: "Mover para…"
+            visible: root.selection.length > 0 && !root.fileModel.isTrash && !root.inArchive
+            onTriggered: root.transferTo(root.selection, true)
         }
         GlassMenuItem {
             text: "Renomear…"
@@ -495,124 +508,123 @@ Item {
             onTriggered: root.selection.length === 1 ? root.fileModel.renamingPath = root.selection[0]
                                                       : root.renameMany(root.selection)
         }
-        GlassMenuItem {
-            text: "Duplicar"
-            visible: !root.fileModel.isTrash
-            onTriggered: root.ops.transfer(root.selection, root.fileModel.path, false)
-        }
-        GlassMenuItem {
-            text: "Criar Link"
-            visible: !root.fileModel.isTrash
-            onTriggered: root.ops.makeLinks(root.selection)
-        }
-        GlassMenuItem {
-            text: "Enviar por E-mail"
-            visible: !root.fileModel.isTrash && root.selection.length > 0
-            onTriggered: Qt.openUrlExternally("mailto:?subject=Arquivos&body=" + root.selection.join("%0D%0A"))
-        }
-        GlassMenuItem {
-            text: "Converter e Mais"
-            visible: root.selection.length > 0 && !root.fileModel.isTrash && !root.fileModel.path.includes("::") && mediaMenu.kinds(root.selection).any
-            onTriggered: mediaMenu.popup()
-        }
-        GlassMenuItem {
-            text: "Usar como Papel de Parede"
-            visible: root.selection.length === 1 && !root.fileModel.isTrash && /^image\//.test(root.currentEntry.mime || "")
-            onTriggered: root.ops.setWallpaper(root.selection[0])
-        }
-        Separator {}
-        GlassMenuItem { text: "Copiar"; onTriggered: root.ops.copy(root.selection) }
-        GlassMenuItem { text: "Recortar"; visible: !root.fileModel.isTrash; onTriggered: root.ops.cut(root.selection) }
-        GlassMenuItem {
-            text: "Colar na Pasta"
-            visible: root.singleDir && !root.fileModel.isTrash
-            enabled: root.ops.canPaste
-            onTriggered: root.ops.paste(root.selection[0])
-        }
-        GlassMenuItem {
-            text: "Copiar para…"
-            visible: root.selection.length > 0
-            onTriggered: root.transferTo(root.selection, false)
-        }
-        GlassMenuItem {
-            text: "Mover para…"
-            visible: root.selection.length > 0 && !root.fileModel.isTrash && !root.fileModel.path.includes("::")
-            onTriggered: root.transferTo(root.selection, true)
-        }
         Separator {}
         GlassMenuItem {
-            text: "Compactar em .zip"
-            visible: !root.fileModel.isTrash && root.ops.canZip()
-            onTriggered: root.ops.compress(root.selection, "zip")
-        }
-        GlassMenuItem {
-            text: "Compactar em .7z"
-            visible: !root.fileModel.isTrash && root.ops.can7z()
-            onTriggered: root.ops.compress(root.selection, "7z")
-        }
-        GlassMenuItem {
-            text: "Compactar em .tar.gz"
-            visible: !root.fileModel.isTrash
-            onTriggered: root.ops.compress(root.selection, "tar.gz")
-        }
-        GlassMenuItem {
-            text: "Extrair Aqui"
-            visible: root.selection.length === 1 && root.ops.isArchive(root.selection[0])
-            onTriggered: root.ops.extract(root.selection[0])
-        }
-        Separator {}
-        GlassMenuItem { text: "Copiar Caminho"; onTriggered: root.ops.copyText(root.selection.join("\n")) }
-        GlassMenuItem { text: "Copiar Nome"; onTriggered: root.ops.copyText(root.selection.map(p => p.split("/").pop()).join("\n")) }
-        GlassMenuItem { text: "Propriedades"; onTriggered: root.showProperties(root.selection) }
-        Separator {}
-        GlassMenuItem {
-            text: "Adicionar aos Favoritos"
-            visible: root.singleDir && !root.fileModel.isTrash && !root.places.isFavorite(root.selection[0])
-            onTriggered: root.places.addFavorite(root.selection[0])
+            text: "Restaurar"
+            visible: root.fileModel.isTrash
+            onTriggered: root.ops.restoreFromTrash(root.selection)
         }
         GlassMenuItem {
             text: "Mover para a Lixeira"
             visible: !root.fileModel.isTrash
             onTriggered: root.requestDelete(root.selection, false)
         }
-        GlassMenuItem { text: "Excluir Permanentemente…"; onTriggered: root.requestDelete(root.selection, true) }
+        GlassMenuItem {
+            text: "Excluir Permanentemente…"
+            visible: root.fileModel.isTrash
+            onTriggered: root.requestDelete(root.selection, true)
+        }
+        Separator {}
+        GlassMenuItem { text: "Mais opções"; submenu: true; onTriggered: moreMenu.popup() }
+        GlassMenuItem { text: "Propriedades"; onTriggered: root.showProperties(root.selection) }
+    }
+
+    GlassMenu {
+        id: compressMenu
+        GlassMenuItem { text: "Em .zip"; visible: root.ops.canZip(); onTriggered: root.ops.compress(root.selection, "zip") }
+        GlassMenuItem { text: "Em .7z"; visible: root.ops.can7z(); onTriggered: root.ops.compress(root.selection, "7z") }
+        GlassMenuItem { text: "Em .tar.gz"; onTriggered: root.ops.compress(root.selection, "tar.gz") }
+    }
+
+    GlassMenu {
+        id: moreMenu
+        GlassMenuItem {
+            text: "Executar"
+            visible: root.selection.length === 1 && !root.fileModel.isTrash && root.ops.canRun(root.selection[0])
+            onTriggered: root.ops.run(root.selection[0])
+        }
+        GlassMenuItem {
+            text: "Abrir como Administrador"
+            visible: root.selection.length === 1 && !root.fileModel.isTrash && !root.inArchive
+            onTriggered: root.ops.openAsAdmin(root.selection[0])
+        }
+        GlassMenuItem {
+            text: "Abrir Terminal Aqui"
+            visible: root.singleDir && !root.fileModel.isTrash
+            onTriggered: root.openTerminalHere(root.selection[0])
+        }
+        GlassMenuItem {
+            text: "Duplicar"
+            visible: !root.fileModel.isTrash
+            onTriggered: root.ops.transfer(root.selection, root.fileModel.path, false)
+        }
+        GlassMenuItem { text: "Copiar para…"; onTriggered: root.transferTo(root.selection, false) }
+        GlassMenuItem { text: "Criar Link"; visible: !root.fileModel.isTrash; onTriggered: root.ops.makeLinks(root.selection) }
+        GlassMenuItem { text: "Copiar Caminho"; onTriggered: root.ops.copyText(root.selection.join("\n")) }
+        GlassMenuItem { text: "Copiar Nome"; onTriggered: root.ops.copyText(root.selection.map(p => p.split("/").pop()).join("\n")) }
+        GlassMenuItem {
+            text: "Enviar por E-mail"
+            visible: !root.fileModel.isTrash
+            onTriggered: Qt.openUrlExternally("mailto:?subject=Arquivos&body=" + root.selection.join("%0D%0A"))
+        }
+        GlassMenuItem {
+            text: "Usar como Papel de Parede"
+            visible: root.selection.length === 1 && !root.fileModel.isTrash && /^image\//.test(root.currentEntry.mime || "")
+            onTriggered: root.ops.setWallpaper(root.selection[0])
+        }
+        GlassMenuItem {
+            text: "Adicionar aos Favoritos"
+            visible: root.singleDir && !root.fileModel.isTrash && !root.places.isFavorite(root.selection[0])
+            onTriggered: root.places.addFavorite(root.selection[0])
+        }
+        Separator { visible: !root.fileModel.isTrash }
+        TagMenuItem {
+            visible: !root.fileModel.isTrash
+            paths: root.selection
+            ops: root.ops
+            revision: root.fileModel.revision
+            onChanged: root.fileModel.reload()
+        }
+        Separator { visible: !root.fileModel.isTrash }
+        GlassMenuItem {
+            text: "Excluir Permanentemente…"
+            visible: !root.fileModel.isTrash
+            onTriggered: root.requestDelete(root.selection, true)
+        }
     }
 
     GlassMenu {
         id: bgMenu
         GlassMenuItem { text: "Nova Pasta"; visible: !root.fileModel.isTrash; onTriggered: root.newFolder() }
-        GlassMenuItem { text: "Novo Arquivo"; visible: !root.fileModel.isTrash; onTriggered: root.newFile() }
-        GlassMenuItem {
-            text: "Novo Documento…"
-            visible: !root.fileModel.isTrash
-            onTriggered: newDocMenu.popup()
-        }
+        GlassMenuItem { text: "Novo Documento"; submenu: true; visible: !root.fileModel.isTrash; onTriggered: newDocMenu.popup() }
         GlassMenuItem {
             text: "Colar"
-            visible: !root.fileModel.isTrash
-            enabled: root.ops.canPaste
+            visible: !root.fileModel.isTrash && root.ops.canPaste
             onTriggered: root.ops.paste(root.fileModel.path)
         }
         GlassMenuItem {
             text: root.ops.undoLabel || "Desfazer"
-            enabled: root.ops.canUndo && !root.ops.busy
+            visible: root.ops.canUndo && !root.ops.busy
             onTriggered: root.ops.undo()
         }
         GlassMenuItem { text: "Esvaziar Lixeira…"; visible: root.fileModel.isTrash; onTriggered: root.requestEmptyTrash() }
         Separator {}
+        GlassMenuItem { text: "Exibir"; submenu: true; onTriggered: viewMenu.popup() }
+        GlassMenuItem { text: "Ordenar por"; submenu: true; onTriggered: sortMenu.popup() }
+        GlassMenuItem { text: "Selecionar"; submenu: true; onTriggered: selectMenu.popup() }
+        Separator {}
+        GlassMenuItem { text: "Abrir Terminal Aqui"; shortcut: Theme.keyFor("terminal", "F4"); onTriggered: root.ops.openTerminal(root.fileModel.path) }
+        GlassMenuItem { text: "Limpeza de Disco"; visible: root.cleanupAvailable; onTriggered: root.openCleanup() }
+        GlassMenuItem { text: "Copiar Caminho da Pasta"; onTriggered: root.ops.copyText(root.fileModel.path) }
+        GlassMenuItem { text: "Propriedades"; onTriggered: root.showProperties([root.fileModel.path]) }
+    }
+
+    GlassMenu {
+        id: viewMenu
         GlassMenuItem { text: "Ícones"; tick: !root.listMode && !root.columnMode; onTriggered: root.fileModel.viewMode = "grid" }
         GlassMenuItem { text: "Lista"; tick: root.listMode; onTriggered: root.fileModel.viewMode = "list" }
         GlassMenuItem { text: "Colunas"; tick: root.columnMode; onTriggered: root.fileModel.viewMode = "column" }
         Separator {}
-        GlassMenuItem { text: "Ordenar por Nome"; tick: root.fileModel.sortKey === "name"; onTriggered: root.fileModel.sortBy("name") }
-        GlassMenuItem { text: "Ordenar por Data"; tick: root.fileModel.sortKey === "modified"; onTriggered: root.fileModel.sortBy("modified") }
-        GlassMenuItem { text: "Ordenar por Tamanho"; tick: root.fileModel.sortKey === "size"; onTriggered: root.fileModel.sortBy("size") }
-        GlassMenuItem { text: "Ordenar por Tipo"; tick: root.fileModel.sortKey === "type"; onTriggered: root.fileModel.sortBy("type") }
-        GlassMenuItem {
-            text: "Agrupar por Data"
-            tick: root.fileModel.groupByDate
-            onTriggered: root.fileModel.groupByDate = !root.fileModel.groupByDate
-        }
         GlassMenuItem {
             text: "Mostrar Arquivos Ocultos"
             tick: root.fileModel.showHidden
@@ -623,20 +635,33 @@ Item {
             tick: root.fileModel.showExtensions
             onTriggered: root.fileModel.showExtensions = !root.fileModel.showExtensions
         }
+    }
+
+    GlassMenu {
+        id: sortMenu
+        GlassMenuItem { text: "Nome"; tick: root.fileModel.sortKey === "name"; onTriggered: root.fileModel.sortBy("name") }
+        GlassMenuItem { text: "Data"; tick: root.fileModel.sortKey === "modified"; onTriggered: root.fileModel.sortBy("modified") }
+        GlassMenuItem { text: "Tamanho"; tick: root.fileModel.sortKey === "size"; onTriggered: root.fileModel.sortBy("size") }
+        GlassMenuItem { text: "Tipo"; tick: root.fileModel.sortKey === "type"; onTriggered: root.fileModel.sortBy("type") }
         Separator {}
-        GlassMenuItem { text: "Selecionar Tudo"; onTriggered: root.fileModel.selectAll() }
-        GlassMenuItem { text: "Inverter Seleção"; onTriggered: root.fileModel.invertSelection() }
-        GlassMenuItem { text: "Selecionar por Padrão…"; onTriggered: root.promptSelectPattern() }
-        Separator {}
-        GlassMenuItem { text: "Abrir Terminal Aqui"; shortcut: Theme.keyFor("terminal", "F4"); onTriggered: root.ops.openTerminal(root.fileModel.path) }
-        GlassMenuItem { text: "Copiar Caminho da Pasta"; onTriggered: root.ops.copyText(root.fileModel.path) }
-        GlassMenuItem { text: "Propriedades"; onTriggered: root.showProperties([root.fileModel.path]) }
+        GlassMenuItem {
+            text: "Agrupar por Data"
+            tick: root.fileModel.groupByDate
+            onTriggered: root.fileModel.groupByDate = !root.fileModel.groupByDate
+        }
+    }
+
+    GlassMenu {
+        id: selectMenu
+        GlassMenuItem { text: "Tudo"; onTriggered: root.fileModel.selectAll() }
+        GlassMenuItem { text: "Inverter"; onTriggered: root.fileModel.invertSelection() }
+        GlassMenuItem { text: "Por Padrão…"; onTriggered: root.promptSelectPattern() }
     }
 
     // ações em massa pelo tipo da seleção (imagens, vídeos, PDFs)
     GlassMenu {
         id: mediaMenu
-        title: "Converter e Mais"
+        title: "Converter"
         function kinds(paths) {
             let img = 0, vid = 0, pdf = 0
             for (const e of root.fileModel.selectedEntries(100000)) {

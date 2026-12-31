@@ -3,6 +3,7 @@
 #include <QMutex>
 #include <QFileInfo>
 #include <QObject>
+#include <QPointF>
 #include <QQmlEngine>
 #include <QStringList>
 #include <QWaitCondition>
@@ -27,6 +28,9 @@ class FileOps : public QObject
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoChanged)
     Q_PROPERTY(QString undoLabel READ undoLabel NOTIFY undoChanged)
     Q_PROPERTY(QString trashDir READ trashDir CONSTANT)
+    // com confirmDrops, soltar arquivos numa pasta emite dropRequested em vez de mover/copiar direto
+    Q_PROPERTY(bool confirmDrops MEMBER m_confirmDrops NOTIFY confirmDropsChanged)
+    Q_PROPERTY(QPointF dropPoint MEMBER m_dropPoint) // centro da pasta de destino na janela, para a animação
 
 public:
     enum ConflictChoice { Skip = 0, KeepBoth = 1, Replace = 2 };
@@ -99,7 +103,9 @@ public:
     Q_INVOKABLE bool toggleTag(const QStringList &paths, const QString &tag);
     Q_INVOKABLE QStringList tagsOf(const QString &path) const;
     Q_INVOKABLE void compress(const QStringList &paths, const QString &format); // "zip" | "tar.gz" | "7z"
-    Q_INVOKABLE void extract(const QString &archive);
+    // destParent vazio = ao lado do arquivo; vários são extraídos um de cada vez
+    Q_INVOKABLE void extract(const QString &archive, const QString &destParent = {});
+    Q_INVOKABLE void extractAll(const QStringList &archives, const QString &destParent = {});
     Q_INVOKABLE bool isArchive(const QString &path) const;
     static bool isArchiveStatic(const QString &path);
     Q_INVOKABLE bool canZip() const;
@@ -145,6 +151,8 @@ public:
     Q_INVOKABLE void computeSize(const QStringList &paths);
 
 signals:
+    void confirmDropsChanged();
+    void dropRequested(const QStringList &sources, const QString &destDir, bool move);
     void wallpaperSet(const QString &path);
     void busyChanged();
     void progressChanged();
@@ -183,6 +191,10 @@ private:
     QElapsedTimer m_speedTimer;
     qint64 m_lastBytes = 0;
     bool m_busy = false;
+    bool m_confirmDrops = false;
+    QPointF m_dropPoint;
+    QStringList m_extractQueue;
+    QString m_extractDest;
     qreal m_progress = 0;
     QStringList m_cutPaths;
     void readCut();

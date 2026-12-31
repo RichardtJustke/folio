@@ -575,7 +575,7 @@ Rectangle {
                 page: "appearance"
                 label: "Tamanho dos ícones"
                 hint: "Também: Ctrl + / Ctrl -"
-                Stepper { from: 40; to: 140; stepSize: 4; value: Settings.iconSize; onMoved: Settings.iconSize = Math.round(value) }
+                Stepper { from: 40; to: 256; stepSize: 8; value: Settings.iconSize; onMoved: Settings.iconSize = Math.round(value) }
             }
             Line {
                 page: "appearance"
@@ -791,6 +791,13 @@ Rectangle {
                 hint: "Em pastas de repositórios: branch no topo (trocar, criar, pull, push) e arquivos modificados marcados"
                 keywords: "git branch repositório commit push pull"
                 Toggle { on: Settings.gitIntegration; onToggled: v => Settings.gitIntegration = v }
+            }
+            Line {
+                page: "behavior"
+                label: "Perguntar antes de mover ao arrastar"
+                hint: "Soltar arquivos numa pasta pede confirmação antes de mover ou copiar"
+                keywords: "arrastar soltar mover confirmação permissão"
+                Toggle { on: Settings.confirmDrop; onToggled: v => Settings.confirmDrop = v }
             }
             Line {
                 page: "behavior"

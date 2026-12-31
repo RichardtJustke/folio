@@ -27,6 +27,10 @@ Item {
     signal flyInto(var items, real x, real y, var target)
     signal renameMany(var paths)
     signal promptSelectPattern
+    signal extractTo(var paths)
+    signal purge(var paths)
+    signal focusRequested(int index)
+    signal openPlace(string path) // pendrive não montado / servidor desconectado: Main monta e abre
 
     function activate(entry) {
         if (entry.isDir) nav.go(entry.path)
@@ -90,20 +94,36 @@ Item {
     onIndexChanged: titleUpdated(index, fm.title)
 
     readonly property bool home: fm.path === "folio:home"
+    readonly property bool cleanup: fm.path === "folio:cleanup"
+
+    // qualquer clique no painel o torna o ativo, mesmo nas páginas sem lista de arquivos
+    PointHandler { onActiveChanged: if (active) root.focusRequested(root.index) }
+
+    Loader {
+        anchors.fill: parent
+        active: root.cleanup
+        sourceComponent: CleanupPage {
+            ops: root.ops
+            onReveal: path => root.reveal(path)
+            onRequestTrash: paths => root.requestDelete(paths, false)
+            onRequestPurge: paths => root.purge(paths)
+            onRequestEmptyTrash: root.requestEmptyTrash()
+        }
+    }
 
     HomePage {
         anchors.fill: parent
         visible: root.home
         places: root.places
         ops: root.ops
-        onNavigate: path => nav.go(path)
+        onNavigate: path => path.startsWith("folio:mount:") || path.startsWith("folio:server:") ? root.openPlace(path) : nav.go(path)
         onReveal: path => root.reveal(path)
     }
 
     FileGrid {
         id: grid
         anchors.fill: parent
-        visible: !root.home
+        visible: !root.home && !root.cleanup
         fileModel: fm
         git: git
         ops: root.ops
@@ -125,5 +145,7 @@ Item {
         onRequestDelete: (paths, permanent) => root.requestDelete(paths, permanent)
         onRequestEmptyTrash: root.requestEmptyTrash()
         onQuickLook: root.quickLook()
+        onExtractTo: paths => root.extractTo(paths)
+        onOpenCleanup: nav.go("folio:cleanup")
     }
 }

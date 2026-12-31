@@ -3,6 +3,7 @@
 #include <QRegularExpression>
 
 #include "Config.h"
+#include "QuickFind.h"
 #include "Thumbnailer.h"
 
 #include <QCollator>
@@ -343,7 +344,6 @@ Listing listArchive(const QString &archivePath)
     return out;
 }
 
-// Recentes: lê recently-used.xbel (freedesktop) e devolve os arquivos que ainda existem
 Listing listSmart(const QString &query)
 {
     Listing out;
@@ -373,32 +373,17 @@ Listing listSmart(const QString &query)
     return out;
 }
 
+// Recentes: o que foi adicionado há pouco (baixado, copiado, criado), não o que foi aberto.
+// A data mostrada e usada na ordenação é a de chegada.
 Listing listRecent()
 {
     Listing out;
-    const QString xbel = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/recently-used.xbel";
-    QFile f(xbel);
-    if (!f.open(QIODevice::ReadOnly))
-        return out;
-    const auto content = QString::fromUtf8(f.readAll());
-    const QRegularExpression re("href=\"file://([^\"]+)\"");
-    auto it = re.globalMatch(content);
     const auto today = QDate::currentDate();
-    QSet<QString> seen;
-    while (it.hasNext()) {
-        auto m = it.next();
-        const auto path = QUrl::fromPercentEncoding(m.captured(1).toUtf8());
-        if (seen.contains(path))
-            continue;
-        seen.insert(path);
-        QFileInfo fi(path);
-        if (!fi.exists())
-            continue;
-        FileEntry e = makeEntry(fi, filtersFor(false), false, today);
-        e.location = Config::contract(fi.absolutePath());
+    for (const auto &[when, path] : recentlyAdded(200)) {
+        FileEntry e = makeEntry(QFileInfo(path), filtersFor(false), true, today);
+        e.modified = when;
+        e.section = sectionFor(when, today);
         out.entries.append(e);
-        if (out.entries.size() >= 200)
-            break;
     }
     return out;
 }
@@ -474,6 +459,8 @@ QString FileModel::title() const
         return QStringLiteral("Recentes");
     if (m_path == "folio:home")
         return QStringLiteral("Início");
+    if (m_path == "folio:cleanup")
+        return QStringLiteral("Limpeza de disco");
     if (m_path == "/")
         return QStringLiteral("Computador");
     if (m_path == QDir::homePath())
@@ -612,7 +599,7 @@ void FileModel::reload()
         watcher->setFuture(QtConcurrent::run(searchTree, m_path, m_query, m_showHidden, m_cancel));
     else if (m_path == "folio:recent")
         watcher->setFuture(QtConcurrent::run(listRecent));
-    else if (m_path == "folio:home") // a página Início não lista arquivos
+    else if (m_path == "folio:home" || m_path == "folio:cleanup") // páginas próprias: não listam arquivos
         watcher->setFuture(QtConcurrent::run([] { return Listing{}; }));
     else if (m_path.startsWith("folio:smart:"))
         watcher->setFuture(QtConcurrent::run(listSmart, m_path.mid(12)));
@@ -666,7 +653,11 @@ void FileModel::refilter()
     }
     if (m_dirsOnly || !m_nameFilters.isEmpty())
         m_entries.removeIf([this](const FileEntry &e) { return !passesFilters(e); });
-    sortEntries(m_entries, m_sortKey, m_sortDesc, m_groupByDate);
+    if (m_path == "folio:recent") // sempre o mais novo primeiro, sem separar pastas
+        std::stable_sort(m_entries.begin(), m_entries.end(),
+                         [](const FileEntry &a, const FileEntry &b) { return a.modified > b.modified; });
+    else
+        sortEntries(m_entries, m_sortKey, m_sortDesc, m_groupByDate);
 
     QSet<QString> alive;
     for (const auto &e : std::as_const(m_entries))

@@ -34,7 +34,7 @@ Window {
             for (const t of savedTabs) {
                 if (!t.path) continue
                 if (t.active) active = tabs.count
-                tabs.append({ startPath: t.path, path: t.path, revealPath: "", title: t.title || "" })
+                tabs.append({ startPath: t.path, path: t.path, revealPath: "", title: t.title || "", fromSplit: false })
             }
         }
         if (tabs.count > 0) selectTab(active)
@@ -142,7 +142,7 @@ Window {
     }
 
     function newTab(path, reveal) {
-        tabs.append({ startPath: path, path: path, revealPath: reveal ?? "", title: "" })
+        tabs.append({ startPath: path, path: path, revealPath: reveal ?? "", title: "", fromSplit: false })
         selectTab(tabs.count - 1)
     }
 
@@ -158,17 +158,40 @@ Window {
         currentTab = next
     }
 
+    // dividir abre o Início no outro painel; desfazer a divisão fecha essa aba se ela não foi usada
     function toggleSplit() {
         settingsOpen = false
-        if (split) { splitLeft = -1; splitRight = -1; return }
+        if (split) {
+            const other = currentTab === splitLeft ? splitRight : splitLeft
+            const spare = tabs.get(other).fromSplit && tabs.get(other).path === "folio:home"
+            splitLeft = -1
+            splitRight = -1
+            if (spare) closeTab(other)
+            return
+        }
         const cur = currentTab
-        if (tabs.count < 2) tabs.append({ startPath: fm ? fm.path : fileOps.startPath(), path: fm ? fm.path : fileOps.startPath(), revealPath: "", title: "" })
-        const other = cur === tabs.count - 1 ? cur - 1 : cur + 1
-        splitLeft = Math.min(cur, other)
-        splitRight = Math.max(cur, other)
-        currentTab = cur
+        tabs.append({ startPath: "folio:home", path: "folio:home", revealPath: "", title: "Início", fromSplit: true })
+        splitLeft = cur
+        splitRight = tabs.count - 1
+        selectTab(splitRight)
     }
 
+    // itens soltos numa pasta: pergunta antes, depois voa até lá e move/copia
+    function confirmDrop(sources, dest, move) {
+        const at = fileOps.dropPoint
+        fileOps.dropPoint = Qt.point(0, 0)
+        const name = p => p === "/" ? "Computador" : p.split("/").pop()
+        const what = sources.length === 1 ? "“" + name(sources[0]) + "”" : sources.length + " itens"
+        confirmDialog.ask((move ? "Mover " : "Copiar ") + what + " para “" + name(dest) + "”?",
+                          "De: " + fileOps.parentDir(sources[0]) + "\nPara: " + dest, move ? "Mover" : "Copiar", () => {
+            if (Theme.motion && (at.x > 0 || at.y > 0)) {
+                let items = []
+                for (const t of tabItems) if (t.visible) items = items.concat(t.view.ghostItems(sources))
+                fx.fly(items, at.x, at.y)
+            }
+            fileOps.transfer(sources, dest, move)
+        }, false)
+    }
     function focusView() { if (tab) tab.view.forceActiveFocus() }
 
     onCurrentTabChanged: Qt.callLater(focusView)
@@ -199,6 +222,8 @@ Window {
     // ── serviços compartilhados ──
     FileOps {
         id: fileOps
+        confirmDrops: Settings.confirmDrop
+        onDropRequested: (sources, destDir, move) => win.confirmDrop(sources, destDir, move)
         onErrorOccurred: msg => { toast.show(msg, true); toast.shake(); if (win.tab && win.fm) win.tab.view.shake(win.fm.selectedPaths()) }
         onFinished: msg => {
             const canUndo = fileOps.canUndo
@@ -226,6 +251,23 @@ Window {
     PlacesModel {
         id: placesModel
         onErrorOccurred: msg => toast.show(msg || "Falha ao ejetar", true)
+        onMounted: path => { if (win.nav) win.nav.go(path) }
+        onBusyChanged: label => { if (label) toast.show(label) }
+    }
+
+    // servidores SSH salvos (aparecem como discos): conectar monta pelo sshfs e abre
+    Servers {
+        id: servers
+        onMounted: (name, path) => { serverDialog.close(); if (win.nav) win.nav.go(path) }
+        onListChanged: placesModel.refresh()
+        onMessage: (text, error) => toast.show(text, error)
+        onChanged: if (busy) toast.show(busyLabel + "…")
+    }
+
+    // lugar que precisa ser montado antes de abrir: pendrive ainda não montado ou servidor desconectado
+    function openPlace(path) {
+        if (path.startsWith("folio:mount:")) placesModel.mount(path.slice(12))
+        else if (path.startsWith("folio:server:")) servers.mount(path.slice(13))
     }
 
     // pendrive conectado: monta e abre numa aba nova, sem precisar de outro programa
@@ -379,7 +421,12 @@ Window {
             compact: win.sidebarState === "compact"
             onOpenSettings: win.settingsOpen = !win.settingsOpen
             onTopClicked: win.topClick()
-            onConnectServer: connectDialog.show()
+            onConnectServer: serverDialog.show("")
+            onEditServer: name => serverDialog.show(name)
+            onRemoveServer: name => confirmDialog.ask("Remover o servidor “" + name + "”?",
+                                                      "Só o atalho sai do Folio; nada muda no servidor.",
+                                                      "Remover", () => servers.remove(name))
+            onDisconnectServer: name => servers.unmount(name)
             onAddCloud: cloudDialog.show()
             window: win
             places: placesModel
@@ -389,23 +436,18 @@ Window {
                 if (dir) { placesModel.addFavorite(dir); toast.show("Pasta adicionada") }
                 else toast.show("Pasta não encontrada", true)
             })
-            onTagClicked: tag => { // busca a etiqueta em toda a pasta pessoal
-                win.settingsOpen = false
-                if (!win.fm) return
-                if (win.fm.path !== Settings.home) win.nav.go(Settings.home)
-                win.fm.searchRecursive = true
-                win.fm.searchQuery = "tag:" + tag
-            }
             onNavigate: path => {
                 win.settingsOpen = false
                 if (win.sidebarOverlay) win.sidebarRevealed = false
                 if (path.startsWith("folio:cloud:")) { cloud.mount(path.slice(12)); return } // monta e depois abre
+                if (path.startsWith("folio:mount:") || path.startsWith("folio:server:")) { win.openPlace(path); return }
                 if (path !== "folio:network") { win.nav.go(path); return }
                 if (fileOps.hasNetworkMounts()) win.nav.go(fileOps.networkDir())
                 else connectDialog.show()
             }
             onDropOnPlace: (d, path) => {
                 if (!d.hasUrls) return
+                fileOps.dropPoint = sidebar.targetFor(path) ?? Qt.point(0, 0)
                 fileOps.dropUrls(d.urls, path)
                 sidebar.pulse(path)
                 d.accept(Qt.CopyAction)
@@ -452,6 +494,7 @@ Window {
             onClosed: i => win.closeTab(i)
             onDropped: (d, i) => {
                 if (!d.hasUrls) return
+                fileOps.dropPoint = Qt.point(0, 0)
                 fileOps.dropUrls(d.urls, win.tabItems[i].fileModel.path)
                 d.accept(Qt.CopyAction)
             }
@@ -576,7 +619,15 @@ Window {
                                                                    move ? "Mover" : "Copiar", fileModel.path,
                                                                    dest => fileOps.transfer(paths, dest, move))
                     onRenameMany: paths => batchRename.show(paths)
+                    onFocusRequested: i => { if (!win.settingsOpen) win.currentTab = i }
+                    onExtractTo: paths => folderPicker.ask("Extrair para…", "Extrair", fileOps.parentDir(paths[0]),
+                                                           dest => fileOps.extractAll(paths, dest))
+                    onPurge: paths => confirmDialog.ask(
+                        "Excluir " + (paths.length === 1 ? "“" + paths[0].split("/").pop() + "”" : paths.length + " itens") + " de vez?",
+                        "Não dá para desfazer." + (paths.some(p => p.includes("/.")) ? " Há pastas ocultas de configuração na seleção: apagar pode quebrar programas." : ""),
+                        "Excluir", () => fileOps.deletePermanently(paths))
                     onPromptSelectPattern: win.promptSelectPattern()
+                    onOpenPlace: path => win.openPlace(path)
 
                     // clicar num painel o torna o ativo (é o que o cabeçalho e os atalhos controlam)
                     Connections {
@@ -649,7 +700,34 @@ Window {
         onShownChanged: if (!shown) win.focusView()
     }
 
+    // contador da seleção colado no cursor, enquanto ele está sobre os arquivos
+    PointHandler { id: pressing; acceptedButtons: Qt.LeftButton | Qt.RightButton }
+    CursorBadge {
+        z: 70
+        count: win.fm && win.fm.selectionRevision >= 0 ? win.fm.selectedCount : 0
+        pointer: frameHover.point.position
+        active: frameHover.hovered && !pressing.active && !win.settingsOpen && !quickLook.shown && !confirmDialog.opened
+                && pointer.x > paneArea.x && pointer.y > paneArea.y && pointer.x < paneArea.x + paneArea.width
+    }
+
     ResizeHandles { window: win }
+
+    // botões laterais do mouse: voltar e avançar (como no navegador). Só aceita esses botões, então
+    // cliques normais passam direto para o que está embaixo.
+    MouseArea {
+        anchors.fill: parent
+        z: 1000
+        // BTN_SIDE/BTN_EXTRA chegam como Back/Forward; mouses que mandam BTN_BACK/BTN_FORWARD, como Extra4/Extra3
+        acceptedButtons: Qt.BackButton | Qt.ForwardButton | Qt.ExtraButton3 | Qt.ExtraButton4
+        hoverEnabled: false
+        onPressed: e => {
+            if (!win.nav || win.settingsOpen) { e.accepted = false; return }
+            const back = e.button === Qt.BackButton || e.button === Qt.ExtraButton4
+            if (quickLook.shown) quickLook.shown = false
+            else if (back) win.nav.back()
+            else win.nav.forward()
+        }
+    }
     Toast { id: toast }
     ConfirmDialog { id: confirmDialog }
     ConflictDialog { id: conflictDialog; ops: fileOps }
@@ -689,6 +767,7 @@ Window {
         onClosed: win.focusView()
     }
     ConnectDialog { id: connectDialog; ops: fileOps }
+    ServerDialog { id: serverDialog; servers: servers; ops: fileOps; onQuickConnect: connectDialog.show() }
     CloudDialog { id: cloudDialog; cloud: cloud; ops: fileOps }
     PropertiesDialog { id: propertiesDialog; ops: fileOps }
     OpenWithDialog { id: openWithDialog; ops: fileOps }
@@ -697,7 +776,7 @@ Window {
     // ── atalhos (desativados durante edição de texto/diálogos) ──
     readonly property bool typing: (fm && fm.renamingPath !== "") || (header.search !== null && header.search.typing)
                                    || confirmDialog.opened || conflictDialog.opened || promptDialog.opened
-                                   || propertiesDialog.opened || openWithDialog.opened || folderPicker.opened || connectDialog.opened || settingsOpen
+                                   || propertiesDialog.opened || openWithDialog.opened || folderPicker.opened || connectDialog.opened || serverDialog.opened || settingsOpen
     readonly property bool ready: fm !== null && !typing
     readonly property bool inRepo: !!tab && tab.git.active && !tab.git.busy
     readonly property bool writable: ready && !fm.isTrash && !fm.path.startsWith("folio:") // pasta de verdade (colar, criar)
@@ -736,8 +815,10 @@ Window {
         { id: "up", label: "Pasta acima", group: "Navegação", keys: ["Alt+Up"], when: () => ready, run: () => nav.up() },
         { id: "homeDir", label: "Ir para a pasta pessoal", group: "Navegação", keys: ["Alt+Home"], when: () => ready, run: () => nav.go("~") },
         { id: "homePage", label: "Ir para o Início", group: "Navegação", keys: [], when: () => ready, run: () => nav.go("folio:home") },
+        { id: "cleanup", label: "Limpeza de disco", group: "Navegação", keys: [], when: () => ready, run: () => nav.go("folio:cleanup") },
         { id: "recent", label: "Ir para Recentes", group: "Navegação", keys: [], when: () => ready, run: () => nav.go("folio:recent") },
         { id: "addCloud", label: "Adicionar nuvem…", group: "Navegação", keys: [], when: () => true, run: () => cloudDialog.show() },
+        { id: "addServer", label: "Adicionar servidor SSH…", group: "Navegação", keys: [], when: () => true, run: () => serverDialog.show("") },
         { id: "trashDir", label: "Ir para a Lixeira", group: "Navegação", keys: [], when: () => ready, run: () => nav.go(fileOps.trashDir) },
         { id: "reload", label: "Recarregar", group: "Navegação", keys: ["F5", "Ctrl+R"], when: () => ready, run: () => fm.reload() },
         { id: "editPath", label: "Digitar caminho", group: "Navegação", keys: ["Ctrl+L"], when: () => fm !== null, run: () => { if (header.item) header.item.pathBar.edit() } },
@@ -752,9 +833,13 @@ Window {
         { id: "extensions", label: "Mostrar/ocultar extensões", group: "Vista", keys: ["Ctrl+E"], when: () => ready, run: () => fm.showExtensions = !fm.showExtensions },
         { id: "preview", label: "Painel de prévia", group: "Vista", keys: ["F3"], when: () => true, run: () => Settings.previewPanel = !Settings.previewPanel },
         { id: "sidebar", label: "Mostrar/esconder barra lateral", group: "Vista", keys: ["Ctrl+B", "F9"], when: () => true, run: () => toggleSidebar() },
-        { id: "zoomIn", label: "Aumentar ícones", group: "Vista", keys: ["Ctrl+=", "Ctrl++"], when: () => true, run: () => zoom(8) },
-        { id: "zoomOut", label: "Diminuir ícones", group: "Vista", keys: ["Ctrl+-"], when: () => true, run: () => zoom(-8) },
-        { id: "zoomReset", label: "Tamanho padrão dos ícones", group: "Vista", keys: ["Ctrl+0"], when: () => true, run: () => Settings.iconSize = 76 },
+        // com a Visualização Rápida aberta, o zoom vale para a imagem
+        { id: "zoomIn", label: "Aumentar ícones", group: "Vista", keys: ["Ctrl+=", "Ctrl++"], when: () => true,
+          run: () => quickLook.shown ? quickLook.zoomBy(1.25) : zoom(8) },
+        { id: "zoomOut", label: "Diminuir ícones", group: "Vista", keys: ["Ctrl+-"], when: () => true,
+          run: () => quickLook.shown ? quickLook.zoomBy(0.8) : zoom(-8) },
+        { id: "zoomReset", label: "Tamanho padrão dos ícones", group: "Vista", keys: ["Ctrl+0"], when: () => true,
+          run: () => quickLook.shown ? quickLook.resetZoom() : Settings.iconSize = 76 },
         { id: "fullscreen", label: "Tela cheia", group: "Vista", keys: ["F11"], when: () => true, run: () => toggleFullscreen() },
         // Git (pasta dentro de um repositório)
         { id: "gitNewBranch", label: "Git: nova branch…", group: "Git", keys: [], when: () => inRepo,

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
-project(folio VERSION 0.37.0 LANGUAGES CXX)
-set(FOLIO_VERSION_STRING "0.37")
+project(folio VERSION 0.39.0 LANGUAGES CXX)
+set(FOLIO_VERSION_STRING "0.39")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,6 +41,8 @@ qt_add_qml_module(folio
         src/GitRepo.h src/GitRepo.cpp
         src/CloudDrives.h src/CloudDrives.cpp
         src/VolumeWatcher.h src/VolumeWatcher.cpp
+        src/Servers.h src/Servers.cpp
+        src/DiskScan.h src/DiskScan.cpp
     QML_FILES
         qml/Main.qml
         qml/Theme.qml
@@ -79,6 +81,7 @@ qt_add_qml_module(folio
         qml/components/DragGhost.qml
         qml/components/CommandPalette.qml
         qml/components/CloudDialog.qml
+        qml/components/ServerDialog.qml
         qml/components/TagMenuItem.qml
         qml/components/TagDots.qml
         qml/components/BatchRenameDialog.qml
@@ -90,6 +93,8 @@ qt_add_qml_module(folio
         qml/components/RenameField.qml
         qml/components/Ghost.qml
         qml/components/FxLayer.qml
+        qml/components/CleanupPage.qml
+        qml/components/CursorBadge.qml
     RESOURCES
         assets/folder.svg
         assets/folio.svg

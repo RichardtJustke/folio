@@ -12,11 +12,13 @@ Rectangle {
     signal openSettings
     signal addFolder
     signal connectServer
+    signal editServer(string name)
+    signal removeServer(string name)
+    signal disconnectServer(string name)
     signal addCloud
     signal topClicked
 
     signal navigate(string path)
-    signal tagClicked(string tag)
     signal dropOnPlace(var drop, string path)
 
     // centro do ícone de um lugar, em coordenadas da janela (null se a barra estiver oculta/fora da vista)
@@ -119,6 +121,7 @@ Rectangle {
                     required property var model
                     // só mostra o espaço livre para volumes montados (grupo "Locais" exceto Computador)
                     visible: model.freeSpace && !model.path.startsWith("/") && model.path !== "/" && model.group === "Locais"
+                             && model.placeType !== "unmounted"
                     width: parent.width
                     height: visible ? 16 : 0
                     Text {
@@ -131,55 +134,19 @@ Rectangle {
                     }
                 }
             }
-            Item { // título "Etiquetas" (no modo só-ícones, um divisor)
+            SidebarItem {
                 width: parent.width
-                height: root.compact ? 16 : 30
-                Text {
-                    visible: !root.compact
-                    x: 18; y: 12
-                    text: "Etiquetas"
-                    color: Theme.textFaint
-                    font.pixelSize: 11
-                    font.weight: Font.DemiBold
-                }
-                Rectangle {
-                    visible: root.compact
-                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 16 }
-                    height: 1
-                    color: Theme.border
-                }
-            }
-            Flow { // bolinhas: clique busca os itens com a etiqueta
-                x: root.compact ? (parent.width - width) / 2 : 18
-                width: root.compact ? 14 : parent.width - 36
-                spacing: root.compact ? 8 : 10
-                topPadding: 4; bottomPadding: 8
-                Repeater {
-                    model: Theme.tagNames
-                    delegate: Rectangle {
-                        required property string modelData
-                        width: 14; height: 14; radius: 7
-                        color: Theme.tagColor(modelData)
-                        scale: tagArea.containsMouse ? 1.2 : 1
-                        Behavior on scale { NumberAnimation { duration: Theme.dur(100) } }
-                        MouseArea {
-                            id: tagArea
-                            anchors.fill: parent
-                            anchors.margins: -3
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            ToolTip.visible: containsMouse
-                            ToolTip.text: parent.modelData
-                            ToolTip.delay: 400
-                            onClicked: root.tagClicked(parent.modelData)
-                        }
-                    }
-                }
+                compact: root.compact
+                name: "Limpeza de disco"
+                icon: "edit-clear-all-symbolic,edit-clear-symbolic,drive-harddisk-symbolic"
+                placePath: "folio:cleanup"
+                selected: root.currentPath === "folio:cleanup"
+                onClicked: root.navigate("folio:cleanup")
             }
             SidebarItem {
                 width: parent.width
                 compact: root.compact
-                name: "Conectar ao servidor…"
+                name: "Adicionar servidor…"
                 icon: "network-server-symbolic,folder-remote-symbolic"
                 onClicked: root.connectServer()
             }
@@ -227,6 +194,12 @@ Rectangle {
             onEjectClicked: root.places.eject(model.device)
             onDropped: d => root.dropOnPlace(d, model.path)
             onRightClicked: (x, y) => {
+                if (model.placeType === "server") {
+                    serverMenu.name = model.device.slice(7)
+                    serverMenu.connected = model.ejectable
+                    serverMenu.popup()
+                    return
+                }
                 if (!model.favorite) return
                 menu.path = model.path
                 menu.popup()
@@ -248,5 +221,13 @@ Rectangle {
         id: menu
         property string path
         GlassMenuItem { text: "Remover dos Favoritos"; onTriggered: root.places.removeFavorite(menu.path) }
+    }
+    GlassMenu {
+        id: serverMenu
+        property string name
+        property bool connected
+        GlassMenuItem { text: "Editar servidor…"; onTriggered: root.editServer(serverMenu.name) }
+        GlassMenuItem { text: "Desconectar"; visible: serverMenu.connected; onTriggered: root.disconnectServer(serverMenu.name) }
+        GlassMenuItem { text: "Remover servidor"; onTriggered: root.removeServer(serverMenu.name) }
     }
 }

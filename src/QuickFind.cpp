@@ -117,6 +117,79 @@ QVariantList run(const QString &query, std::shared_ptr<std::atomic_bool> cancel)
 }
 }
 
+namespace {
+
+// Data em que o item apareceu na pasta: o "nascimento" do arquivo (baixado, copiado, extraído);
+// sem suporte do sistema de arquivos, cai na modificação.
+QDateTime addedAt(const QFileInfo &fi)
+{
+    const auto birth = fi.birthTime();
+    return birth.isValid() ? birth : fi.lastModified();
+}
+
+void scanAdded(const QString &dir, const QDateTime &dirAdded, int depth, QList<QPair<QDateTime, QString>> &out)
+{
+    const auto infos = QDir(dir).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::NoSort);
+    for (const auto &fi : infos) {
+        if (out.size() > 60000)
+            return;
+        const auto name = fi.fileName();
+        // lixo de download incompleto e dependências não são "coisas que eu adicionei"
+        if (name == "node_modules" || name.endsWith(".part") || name.endsWith(".crdownload"))
+            continue;
+        const auto when = addedAt(fi);
+        // o que chegou junto com a pasta (extraída, copiada, clonada) já está representado por ela
+        const bool cameWithDir = dirAdded.isValid() && qAbs(dirAdded.secsTo(when)) < 180;
+        if (!cameWithDir)
+            out.append({when, fi.absoluteFilePath()});
+        // repositórios entram como uma pasta só: o que o git e o build mexem lá dentro não interessa
+        if (depth > 0 && fi.isDir() && !fi.isSymLink() && !QFileInfo::exists(fi.absoluteFilePath() + "/.git"))
+            scanAdded(fi.absoluteFilePath(), when, depth - 1, out);
+    }
+}
+
+}
+
+QList<QPair<QDateTime, QString>> recentlyAdded(int limit)
+{
+    QStringList roots;
+    for (const auto loc : {QStandardPaths::DownloadLocation, QStandardPaths::DesktopLocation,
+                           QStandardPaths::DocumentsLocation, QStandardPaths::PicturesLocation,
+                           QStandardPaths::MoviesLocation, QStandardPaths::MusicLocation}) {
+        const auto p = QStandardPaths::writableLocation(loc);
+        if (!p.isEmpty() && p != QDir::homePath() && !roots.contains(p))
+            roots.append(p);
+    }
+    QList<QPair<QDateTime, QString>> out;
+    for (const auto &root : std::as_const(roots))
+        scanAdded(root, {}, 3, out);
+    // soltos na pasta pessoal também contam (só arquivos)
+    for (const auto &fi : QDir::home().entryInfoList(QDir::Files, QDir::NoSort))
+        out.append({addedAt(fi), fi.absoluteFilePath()});
+    const auto n = qMin<qsizetype>(limit, out.size());
+    std::partial_sort(out.begin(), out.begin() + n, out.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+    out.resize(n);
+    return out;
+}
+
+void QuickFind::requestAdded(int limit)
+{
+    auto *watcher = new QFutureWatcher<QVariantList>(this);
+    connect(watcher, &QFutureWatcher<QVariantList>::finished, this, [this, watcher] {
+        emit addedReady(watcher->result());
+        watcher->deleteLater();
+    });
+    watcher->setFuture(QtConcurrent::run([limit] {
+        QVariantList out;
+        for (const auto &[when, path] : recentlyAdded(limit)) {
+            auto item = describe(QFileInfo(path));
+            item.insert("used", when.toLocalTime());
+            out.append(item);
+        }
+        return out;
+    }));
+}
+
 QuickFind::QuickFind(QObject *parent) : QObject(parent) {}
 
 QuickFind::~QuickFind()

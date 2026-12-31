@@ -2,6 +2,27 @@
 
 Cada mudança é uma nova versão (Alpha 0.N), registrada aqui e tagueada no git (`v0.N-alpha`).
 
+## Alpha 0.39
+- **Arrastar mais visível**: a imagem que segue o cursor ficou maior, com a miniatura, a quantidade em destaque e o nome (ou "N itens"). A pasta embaixo do cursor cresce, e depois de confirmar os itens levantam e voam até ela.
+- **Confirmação antes de mover ou copiar** ao soltar numa pasta, na barra lateral ou numa aba. Desliga em Configurações → Comportamento.
+- **Contador no cursor**: com itens selecionados, a quantidade acompanha o mouse sobre os arquivos.
+- **Limpeza de disco** (barra lateral, botão direito no vazio ou paleta): pastas ordenadas pelo que ocupam, com navegação por dentro, e os 200 maiores arquivos. Dá para marcar, mandar para a Lixeira ou excluir de vez. Mede a pasta pessoal ou o sistema todo.
+- **Recentes** passou a mostrar o que foi **adicionado** há pouco (baixado, copiado, criado) em Downloads, Documentos, Imagens, Vídeos, Músicas e Área de Trabalho, do mais novo para o mais antigo. Vale também para o Início.
+- **Menu do botão direito mais curto**: o resto foi para "Compactar", "Converter", "Mais opções", "Exibir", "Ordenar por" e "Selecionar". Novos: "Extrair para…" e "Extrair Aqui" com vários arquivos.
+- **Dividir** abre o Início no segundo painel.
+- **Ícones até 256 px** (antes 140); Ctrl+roda muda o tamanho.
+- As etiquetas de cor saíram da barra lateral (continuam em "Mais opções").
+
+## Alpha 0.38
+- **Servidores como discos**: "Adicionar servidor…" (barra lateral ou paleta) salva nome, endereço, porta, chave SSH e pasta inicial. O servidor aparece em "Servidores" na barra lateral e em Discos, no Início; o clique conecta pelo `sshfs` (em `~/.local/share/folio/servidores/<nome>`) e abre. Ejetar desconecta; botão direito edita, desconecta ou remove. Hosts do `~/.ssh/config` e chaves de `~/.ssh` viram atalhos no diálogo. Erros do SSH aparecem em português (acesso negado, servidor não encontrado…).
+- **Pendrive sem precisar de outro programa**: pendrives, cartões e HDs externos já conectados (mas não montados) aparecem em Locais e em Discos; o clique monta e abre. Antes só eram montados se fossem plugados com o Folio aberto.
+- **Botões laterais do mouse** voltam e avançam.
+- **Visualização Rápida**:
+  - Vídeos e áudios tocam (antes os vídeos com miniatura mostravam só a miniatura), com barra de progresso, tempo, pausa no clique e mudo.
+  - Zoom nas imagens: roda do mouse ou pinça no touchpad (no ponto do cursor), `+`/`-`/`0` ou Ctrl+=/Ctrl+-/Ctrl+0, duplo clique alterna 250%; arrastar move. Acima de 150% carrega a resolução cheia.
+  - Imagem que não abre mostra a miniatura ou o ícone, em vez de ficar em branco; indicador de carregamento.
+- Correção: **aplicativos padrão** que não trocavam. O Folio dependia do `xdg-mime`, que ignora atalhos com `Exec` entre aspas (comum em AppImages, como o GridCraft) e caía em outro app. Agora o Folio lê e grava o `mimeapps.list` ele mesmo, e "Abrir" usa o app escolhido.
+
 ## Alpha 0.37
 - **Pendrive abre sozinho**: com o Folio aberto, conectar um pendrive ou cartão SD monta o volume (pelo UDisks2, sem senha) e abre numa aba nova, com o aviso "“NOME” conectado". Só reage a mídias removíveis; partições de discos internos continuam como estão.
 - Correção: o AppImage não compilava com o Qt 6.8 (chamada ambígua a `read()` no GitRepo).

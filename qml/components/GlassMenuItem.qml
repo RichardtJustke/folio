@@ -6,18 +6,19 @@ MenuItem {
     id: root
     property bool tick: false // marca ✓ sem tornar o item checkable
     property string shortcut   // dica de atalho à direita (só texto)
+    property bool submenu: false // abre outro menu: mostra "›" à direita
     implicitHeight: visible ? 26 : 0
     leftPadding: 10
     rightPadding: 10
 
     contentItem: Item {
-        implicitWidth: row.implicitWidth + (root.shortcut ? hint.implicitWidth + 28 : 0)
+        implicitWidth: row.implicitWidth + (hint.text ? hint.implicitWidth + 28 : 0)
         implicitHeight: row.implicitHeight
         Text {
             id: hint
-            visible: root.shortcut !== ""
+            visible: text !== ""
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            text: root.shortcut
+            text: root.submenu ? "›" : root.shortcut
             color: root.highlighted ? Qt.rgba(1, 1, 1, 0.75) : Theme.textFaint
             font.pixelSize: Theme.fontSize - 1
         }

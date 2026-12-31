@@ -8,8 +8,10 @@ GlassPopup {
     property string message
     property string confirmText: "OK"
     property var callback: null
+    property bool destructive: true
 
-    function ask(title, message, confirmText, callback) {
+    function ask(title, message, confirmText, callback, destructive) {
+        root.destructive = destructive !== false
         root.title = title
         root.message = message
         root.confirmText = confirmText
@@ -50,7 +52,7 @@ GlassPopup {
             anchors.right: parent.right
             spacing: 8
             DialogButton { text: "Cancelar"; onClicked: root.close() }
-            DialogButton { text: root.confirmText; primary: true; destructive: true; onClicked: root.accept() }
+            DialogButton { text: root.confirmText; primary: true; destructive: root.destructive; onClicked: root.accept() }
         }
     }
 }

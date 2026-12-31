@@ -27,8 +27,10 @@ Item {
             color: interaction.dropHover ? Theme.accentGlow
                  : root.selected ? Theme.selected
                  : interaction.hovered ? Theme.overlay(0.03) : "transparent"
-            border.width: interaction.dropHover ? 1.5 : 0
+            border.width: interaction.dropHover ? 2.5 : 0
             border.color: Theme.accent
+            scale: interaction.dropHover ? 1.14 : 1 // a pasta "abre" para receber
+            Behavior on scale { NumberAnimation { duration: Theme.dur(180); easing.type: Easing.OutBack } }
             Behavior on color { ColorAnimation { duration: Theme.dur(120) } }
 
             FolderIcon {

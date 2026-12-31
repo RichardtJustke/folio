@@ -2,6 +2,15 @@
 
 #include "CloudDrives.h"
 #include "Config.h"
+#include "Servers.h"
+
+#include <QDBusArgument>
+#include <QDBusConnection>
+#include <QDBusMetaType>
+#include <QDBusObjectPath>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QTimer>
 
 #include <QDir>
 #include <algorithm>
@@ -14,7 +23,22 @@
 
 #include <unistd.h>
 
+using DBusInterfaces = QMap<QString, QVariantMap>;
+using DBusObjects = QMap<QDBusObjectPath, DBusInterfaces>;
+Q_DECLARE_METATYPE(DBusInterfaces)
+Q_DECLARE_METATYPE(DBusObjects)
+
 namespace {
+const QString kUdisks = QStringLiteral("org.freedesktop.UDisks2");
+
+QString sizeLabel(qint64 bytes)
+{
+    const double gb = bytes / 1e9; // como vem escrito no pendrive
+    if (gb >= 1)
+        return QStringLiteral("%1 GB").arg(gb >= 10 ? QString::number(qRound(gb)) : QString::number(gb, 'f', 1));
+    return QStringLiteral("%1 MB").arg(qMax<qint64>(1, bytes / 1000000));
+}
+
 const QSet<QByteArray> kNetworkFs = {"cifs", "smb3", "nfs", "nfs4", "fuse.sshfs", "sshfs", "fuse.rclone", "davfs"};
 
 QString formatFreeSpace(const QString &path)
@@ -51,7 +75,105 @@ PlacesModel::PlacesModel(QObject *parent) : QAbstractListModel(parent), m_mounts
             refresh();
         });
     }
+    // pendrive conectado ou retirado (mesmo sem montar): atualiza a lista de volumes
+    qDBusRegisterMetaType<DBusInterfaces>();
+    qDBusRegisterMetaType<DBusObjects>();
+    auto bus = QDBusConnection::systemBus();
+    const auto root = QStringLiteral("/org/freedesktop/UDisks2");
+    const auto om = QStringLiteral("org.freedesktop.DBus.ObjectManager");
+    bus.connect(kUdisks, root, om, QStringLiteral("InterfacesAdded"), this, SLOT(onUdisksChanged()));
+    bus.connect(kUdisks, root, om, QStringLiteral("InterfacesRemoved"), this, SLOT(onUdisksChanged()));
     refresh();
+}
+
+void PlacesModel::onUdisksChanged()
+{
+    // o udev manda vários sinais seguidos (disco, partição, sistema de arquivos): junta numa atualização
+    static QTimer *t = nullptr;
+    if (!t) {
+        t = new QTimer(this);
+        t->setSingleShot(true);
+        t->setInterval(300);
+        connect(t, &QTimer::timeout, this, &PlacesModel::refresh);
+    }
+    t->start();
+}
+
+// partições que o UDisks2 sabe montar e que ainda não estão montadas (pendrive já conectado ao abrir o
+// Folio, cartão SD, HD externo). Discos internos do sistema (HintSystem) ficam de fora.
+QList<PlacesModel::Place> PlacesModel::loadUnmounted() const
+{
+    QList<Place> out;
+    auto call = QDBusMessage::createMethodCall(kUdisks, QStringLiteral("/org/freedesktop/UDisks2"),
+                                               QStringLiteral("org.freedesktop.DBus.ObjectManager"),
+                                               QStringLiteral("GetManagedObjects"));
+    const auto reply = QDBusConnection::systemBus().call(call, QDBus::Block, 1500);
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
+        return out;
+    const auto objects = qdbus_cast<DBusObjects>(reply.arguments().constFirst());
+    for (auto it = objects.cbegin(); it != objects.cend(); ++it) {
+        const auto &ifaces = it.value();
+        const auto fsIt = ifaces.constFind(QStringLiteral("org.freedesktop.UDisks2.Filesystem"));
+        const auto blockIt = ifaces.constFind(QStringLiteral("org.freedesktop.UDisks2.Block"));
+        if (fsIt == ifaces.cend() || blockIt == ifaces.cend())
+            continue;
+        const auto &block = blockIt.value();
+        if (block.value("HintIgnore").toBool() || block.value("HintSystem").toBool()
+            || block.value("IdUsage").toString() != QLatin1String("filesystem"))
+            continue;
+        const auto mps = qdbus_cast<QByteArrayList>(fsIt.value().value("MountPoints"));
+        if (!mps.isEmpty())
+            continue; // montado: já entra pelo QStorageInfo
+        const auto size = block.value("Size").toLongLong();
+        auto name = block.value("IdLabel").toString();
+        if (name.isEmpty())
+            name = QStringLiteral("Volume de %1").arg(sizeLabel(size));
+        auto device = qdbus_cast<QByteArray>(block.value("PreferredDevice"));
+        if (device.endsWith('\0'))
+            device.chop(1);
+        out.append({name, QStringLiteral("folio:mount:") + it.key().path(), "drive-removable-media-symbolic",
+                    QStringLiteral("Locais"), QString::fromLocal8Bit(device),
+                    sizeLabel(size) + QStringLiteral(" · clique para abrir"), QStringLiteral("unmounted"), false, false});
+    }
+    std::sort(out.begin(), out.end(), [](const Place &a, const Place &b) { return a.name.localeAwareCompare(b.name) < 0; });
+    return out;
+}
+
+void PlacesModel::mount(const QString &objectPath)
+{
+    auto msg = QDBusMessage::createMethodCall(kUdisks, objectPath, QStringLiteral("org.freedesktop.UDisks2.Filesystem"),
+                                              QStringLiteral("Mount"));
+    msg << QVariantMap{};
+    emit busyChanged(QStringLiteral("Montando…"));
+    // 60 s: o polkit pode pedir senha (disco que não é removível)
+    auto *w = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(msg, 60000), this);
+    connect(w, &QDBusPendingCallWatcher::finished, this, [this, objectPath](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        emit busyChanged({});
+        QDBusPendingReply<QString> r = *w;
+        if (!r.isError()) {
+            emit mounted(r.value());
+            return;
+        }
+        if (r.error().name().endsWith(QLatin1String("AlreadyMounted"))) {
+            // outro programa montou no meio do caminho: descobre onde
+            auto get = QDBusMessage::createMethodCall(kUdisks, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"),
+                                                      QStringLiteral("Get"));
+            get << QStringLiteral("org.freedesktop.UDisks2.Filesystem") << QStringLiteral("MountPoints");
+            const auto rep = QDBusConnection::systemBus().call(get, QDBus::Block, 1500);
+            if (!rep.arguments().isEmpty()) {
+                const auto mps = qdbus_cast<QByteArrayList>(rep.arguments().constFirst().value<QDBusVariant>().variant());
+                if (!mps.isEmpty()) {
+                    auto p = mps.constFirst();
+                    if (p.endsWith('\0'))
+                        p.chop(1);
+                    emit mounted(QString::fromLocal8Bit(p));
+                    return;
+                }
+            }
+        }
+        emit errorOccurred(QStringLiteral("Não foi possível montar: ") + r.error().message());
+    });
 }
 
 int PlacesModel::rowCount(const QModelIndex &parent) const
@@ -150,8 +272,10 @@ QList<PlacesModel::Place> PlacesModel::loadVolumes() const
     out.append({QStringLiteral("Computador"), "/", "computer-symbolic,drive-harddisk-symbolic", group, {}, formatFreeSpace("/"), {}, false, false});
 
     const auto cloudRoot = CloudDrives::mountRoot() + "/";
+    const auto serverRoot = Servers::mountRoot() + "/";
     for (const auto &v : QStorageInfo::mountedVolumes()) {
-        if (!v.isValid() || !v.isReady() || !isUserVolume(v) || v.rootPath().startsWith(cloudRoot)) // nuvens: grupo próprio
+        // nuvens e servidores salvos têm grupo próprio
+        if (!v.isValid() || !v.isReady() || !isUserVolume(v) || v.rootPath().startsWith(cloudRoot) || v.rootPath().startsWith(serverRoot))
             continue;
         const bool net = kNetworkFs.contains(v.fileSystemType());
         const bool removable = v.rootPath().startsWith("/run/media/") || v.rootPath().startsWith("/media/");
@@ -163,9 +287,12 @@ QList<PlacesModel::Place> PlacesModel::loadVolumes() const
                     group, QString::fromLocal8Bit(v.device()), formatFreeSpace(v.rootPath()), {}, removable, false});
     }
 
+    out += loadUnmounted();
+
     out.append({QStringLiteral("Rede"), QStringLiteral("folio:network"),
                 "network-workgroup-symbolic,folder-remote-symbolic", group, {}, {}, {}, false, false});
 
+    out += loadServers();
     out += loadCloud();
 
     // Smart folders (buscas salvas)
@@ -232,7 +359,8 @@ void PlacesModel::saveFavorites(const QList<Place> &favs)
 
 void PlacesModel::eject(const QString &device)
 {
-    if (device.startsWith(QLatin1String("rclone:"))) { // nuvem montada pelo rclone
+    if (device.startsWith(QLatin1String("rclone:")) || device.startsWith(QLatin1String("server:"))) { // nuvem (rclone) ou servidor (sshfs)
+        const bool server = device.startsWith(QLatin1String("server:"));
         auto *proc = new QProcess(this);
         connect(proc, &QProcess::finished, this, [this, proc](int code) {
             if (code != 0)
@@ -241,7 +369,7 @@ void PlacesModel::eject(const QString &device)
             refresh();
         });
         proc->start(QStandardPaths::findExecutable("fusermount3").isEmpty() ? "fusermount" : "fusermount3",
-                    {"-u", CloudDrives::mountPoint(device.mid(7))});
+                    {"-u", server ? Servers::mountPoint(device.mid(7)) : CloudDrives::mountPoint(device.mid(7))});
         return;
     }
     auto *proc = new QProcess(this);
@@ -350,8 +478,19 @@ QVariantList PlacesModel::drives() const
     // /home em partição própria também conta
     add(QStringLiteral("Pasta pessoal"), QDir::homePath(), QStringLiteral("user-home-symbolic"));
     for (const auto &p : m_places) {
-        if (p.type == QLatin1String("volume") || (!p.device.isEmpty() && p.group == QLatin1String("Locais")))
+        if (p.type == QLatin1String("unmounted") || (p.type == QLatin1String("server") && !p.ejectable)) {
+            // sem espaço para medir ainda: o cartão mostra o estado e monta/conecta no clique
+            out.append(QVariantMap{{"name", p.name}, {"path", p.path}, {"icon", p.icon},
+                                   {"free", -1}, {"total", -1}, {"status", p.freeSpace}});
+        } else if (p.type == QLatin1String("server")) {
+            const auto before = out.size();
             add(p.name, p.path, p.icon);
+            if (out.size() == before) // servidor que não informa o espaço
+                out.append(QVariantMap{{"name", p.name}, {"path", p.path}, {"icon", p.icon},
+                                       {"free", -1}, {"total", -1}, {"status", p.freeSpace}});
+        } else if (p.type == QLatin1String("volume") || (!p.device.isEmpty() && p.group == QLatin1String("Locais"))) {
+            add(p.name, p.path, p.icon);
+        }
     }
     return out;
 }
@@ -366,6 +505,24 @@ QVariantList PlacesModel::quickAccess() const
         // pastas XDG levam o símbolo delas; favoritos do usuário são pastas comuns
         out.append(QVariantMap{{"name", p.name}, {"path", p.path},
                                {"glyph", p.favorite ? QString() : p.icon}, {"removable", p.favorite}});
+    }
+    return out;
+}
+
+// Servidores SSH salvos: conectado = a pasta montada; senão, folio:server: pede a conexão
+QList<PlacesModel::Place> PlacesModel::loadServers() const
+{
+    QList<Place> out;
+    for (const auto &v : Servers::list()) {
+        const auto s = v.toMap();
+        const auto name = s.value("name").toString();
+        const bool on = s.value("mounted").toBool();
+        const auto user = s.value("user").toString();
+        const auto addr = (user.isEmpty() ? QString() : user + "@") + s.value("host").toString();
+        out.append({name, on ? s.value("mountPoint").toString() : QStringLiteral("folio:server:") + name,
+                    "network-server-symbolic,folder-remote-symbolic", QStringLiteral("Servidores"),
+                    QStringLiteral("server:") + name, on ? QStringLiteral("Conectado · ") + addr : addr,
+                    QStringLiteral("server"), on, false});
     }
     return out;
 }

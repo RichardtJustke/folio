@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Folio
 
-// Página Início (folio:home): acesso rápido às pastas, discos com espaço livre e arquivos recentes.
+// Página Início (folio:home): acesso rápido às pastas, discos com espaço livre e o que chegou há pouco.
 Item {
     id: root
 
@@ -21,7 +21,7 @@ Item {
         pinned = places.quickAccess()
         drives = places.drives()
         const items = finder.recent(40)
-        recent = items.slice(0, 12)
+        finder.requestAdded(12)
         const known = new Set(pinned.map(p => p.path))
         known.add(Settings.home)
         const dirs = []
@@ -39,7 +39,10 @@ Item {
         else root.ops.open(item.path)
     }
 
-    QuickFind { id: finder }
+    QuickFind {
+        id: finder
+        onAddedReady: items => root.recent = items
+    }
     Component.onCompleted: refresh()
     onVisibleChanged: if (visible) refresh()
     Connections {
@@ -198,7 +201,8 @@ Item {
                     delegate: Rectangle {
                         id: card
                         required property var modelData
-                        readonly property real used: 1 - modelData.free / modelData.total
+                        readonly property bool measured: modelData.total > 0 // não montado/desconectado: sem barra
+                        readonly property real used: measured ? 1 - modelData.free / modelData.total : 0
                         width: driveFlow.cardW
                         height: 64
                         radius: 10
@@ -224,6 +228,7 @@ Item {
                                 elide: Text.ElideRight
                             }
                             Rectangle {
+                                visible: card.measured
                                 width: parent.width; height: 5; radius: 3
                                 color: Theme.pillBg
                                 Rectangle {
@@ -233,7 +238,8 @@ Item {
                             }
                             Text {
                                 width: parent.width
-                                text: Theme.sizeLabel(card.modelData.free) + " livres de " + Theme.sizeLabel(card.modelData.total)
+                                text: card.measured ? Theme.sizeLabel(card.modelData.free) + " livres de " + Theme.sizeLabel(card.modelData.total)
+                                                    : card.modelData.status || ""
                                 color: Theme.textFaint
                                 font.pixelSize: Theme.fontSize - 2
                                 elide: Text.ElideRight
@@ -252,10 +258,10 @@ Item {
 
             // ── Arquivos recentes ──
             Item { width: 1; height: 6 }
-            SectionTitle { id: recentTitle; text: "Arquivos recentes" }
+            SectionTitle { id: recentTitle; text: "Adicionados recentemente" }
             Text {
                 visible: recentTitle.open && root.recent.length === 0
-                text: "Os arquivos que você abrir aparecem aqui."
+                text: "O que você baixar, copiar ou criar aparece aqui."
                 color: Theme.textFaint
                 font.pixelSize: Theme.fontSize - 1
                 leftPadding: 4

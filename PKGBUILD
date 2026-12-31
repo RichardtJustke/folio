@@ -1,6 +1,6 @@
 # makepkg -si  (rodar na raiz do projeto)
 pkgname=folio
-pkgver=0.37
+pkgver=0.39
 pkgrel=1
 pkgdesc="Gerenciador de arquivos estilo Finder para Wayland (Qt 6/QML)"
 arch=('x86_64')

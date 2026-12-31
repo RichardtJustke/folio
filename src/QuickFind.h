@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDateTime>
 #include <QObject>
 #include <QQmlEngine>
 #include <QVariantList>
@@ -9,6 +10,9 @@
 
 // Busca rápida (Ctrl+P): arquivos recentes (recently-used.xbel) e nomes em toda a pasta pessoal,
 // em segundo plano. Vazio = só os recentes.
+// itens que chegaram há pouco nas pastas do usuário (baixados, copiados, criados), mais novos primeiro
+QList<QPair<QDateTime, QString>> recentlyAdded(int limit);
+
 class QuickFind : public QObject
 {
     Q_OBJECT
@@ -28,10 +32,13 @@ public:
     Q_INVOKABLE void cancel();
     // recentes do recently-used.xbel, mais novos primeiro: [{path, name, location, isDir, icon, used}]
     Q_INVOKABLE static QVariantList recent(int limit = 12);
+    // varre as pastas do usuário em segundo plano e responde com addedReady (mesmo formato de recent)
+    Q_INVOKABLE void requestAdded(int limit = 12);
 
 signals:
     void resultsChanged();
     void searchingChanged();
+    void addedReady(const QVariantList &items);
 
 private:
     QVariantList m_results;
