@@ -38,6 +38,7 @@ qt_add_qml_module(folio
         src/FileIndex.h src/FileIndex.cpp
         src/Preview.h src/Preview.cpp
         src/PhotoRows.h src/PhotoRows.cpp
+        src/Shelf.h src/Shelf.cpp
         src/Settings.h src/Settings.cpp
         src/SwipeGesture.h src/SwipeGesture.cpp
         src/Hasher.h src/Hasher.cpp
@@ -75,6 +76,7 @@ qt_add_qml_module(folio
         qml/components/ResizeHandles.qml
         qml/components/Toast.qml
         qml/components/TransferPanel.qml
+        qml/components/ShelfBar.qml
         qml/components/BrowserTab.qml
         qml/components/TabStrip.qml
         qml/components/FileListRow.qml

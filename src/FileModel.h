@@ -83,6 +83,7 @@ public:
     QString error() const { return m_error; }
     RowModel *rows() { return &m_rows; }
     const QList<FileEntry> &entries() const { return m_entries; }
+    static FileEntry describe(const QString &path); // um arquivo avulso (lê o disco)
     int selectionRevision() const { return m_selectionRevision; }
     int selectedCount() const { return m_selected.size(); }
     qint64 selectedBytes() const;

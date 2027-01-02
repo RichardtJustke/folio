@@ -49,6 +49,7 @@ Rectangle {
         { id: "hidden", label: "Arquivos ocultos", icon: "view-conceal-symbolic" },
         { id: "newFolder", label: "Nova pasta", icon: "folder-new-symbolic" },
         { id: "preview", label: "Painel de prévia", icon: "view-dual-symbolic,view-sidebar-symbolic" },
+        { id: "shelf", label: "Prateleira", icon: "shelf-symbolic" },
         { id: "split", label: "Dividir janela", icon: "view-split-symbolic" },
         { id: "newTab", label: "Nova aba", icon: "tab-new-symbolic" },
         { id: "up", label: "Pasta acima", icon: "go-up-symbolic" },

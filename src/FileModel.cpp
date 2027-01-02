@@ -512,6 +512,11 @@ Listing listRecent()
 
 }
 
+FileEntry FileModel::describe(const QString &path)
+{
+    return makeEntry(QFileInfo(path), filtersFor(true), false, QDate::currentDate());
+}
+
 FileModel::FileModel(QObject *parent) : QObject(parent), m_cancel(std::make_shared<std::atomic_bool>(false))
 {
     const auto cfg = Config::load();

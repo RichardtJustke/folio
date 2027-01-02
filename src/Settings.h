@@ -24,6 +24,7 @@ class Settings : public QObject
     Q_PROPERTY(bool confirmDrop READ confirmDrop WRITE setConfirmDrop NOTIFY changed)
     Q_PROPERTY(bool statusBar READ statusBar WRITE setStatusBar NOTIFY changed)
     Q_PROPERTY(bool folderViews READ folderViews WRITE setFolderViews NOTIFY changed)
+    Q_PROPERTY(bool shelfOpen READ shelfOpen WRITE setShelfOpen NOTIFY changed)
     Q_PROPERTY(bool confirmTrash READ confirmTrash WRITE setConfirmTrash NOTIFY changed)
     Q_PROPERTY(bool showPreviewsInList READ showPreviewsInList WRITE setShowPreviewsInList NOTIFY changed)
     Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY changed)
@@ -70,6 +71,8 @@ public:
     void setStatusBar(bool v);
     bool folderViews() const { return m_folderViews; }
     void setFolderViews(bool v);
+    bool shelfOpen() const { return m_shelfOpen; }
+    void setShelfOpen(bool v);
     bool confirmTrash() const { return m_confirmTrash; }
     bool showPreviewsInList() const { return m_listPreviews; }
     QString terminal() const { return m_terminal; }
@@ -160,6 +163,7 @@ private:
     bool m_confirmDrop = true;
     bool m_statusBar = true;
     bool m_folderViews = true;
+    bool m_shelfOpen = false;
     bool m_confirmTrash = true;
     bool m_listPreviews = true;
     QString m_terminal;

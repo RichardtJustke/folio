@@ -43,6 +43,7 @@ Item {
     signal newFile
     signal showProperties(var paths)
     signal openWith(var paths)
+    signal addToShelf(var paths)
     signal transferTo(var paths, bool move) // Copiar para… / Mover para…
     signal flyInto(var items, real x, real y, var target) // itens soltos numa pasta da vista
     signal renameMany(var paths)
@@ -576,6 +577,12 @@ Item {
             text: "Mover para…"
             visible: root.selection.length > 0 && !root.fileModel.isTrash && !root.inArchive
             onTriggered: root.transferTo(root.selection, true)
+        }
+        GlassMenuItem {
+            text: "Pôr na Prateleira"
+            shortcut: Theme.keyFor("shelfAdd", "Ctrl+Shift+S")
+            visible: root.selection.length > 0 && !root.fileModel.isTrash && !root.inArchive
+            onTriggered: root.addToShelf(root.selection)
         }
         Separator {}
         GlassMenuItem { text: "Mais opções"; submenu: true; onTriggered: moreMenu.popup() }

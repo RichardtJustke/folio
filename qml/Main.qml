@@ -249,6 +249,17 @@ Window {
         onServerConnected: path => { connectDialog.close(); nav.go(path) }
     }
 
+    Shelf { id: shelf }
+    Connections { // algo foi movido, apagado ou desfeito: a Prateleira confere o que ainda existe
+        target: fileOps
+        function onFinished() { if (shelf.count) shelf.refresh() }
+    }
+    function addToShelf(paths) {
+        const n = shelf.add(paths)
+        Settings.shelfOpen = true
+        if (n === 0 && paths.length) toast.show("Já está na Prateleira")
+    }
+
     Connections { // avisos do Git (troca de branch, pull, push…)
         target: win.tab ? win.tab.git : null
         function onMessage(text, error) { toast.show(text, error) }
@@ -522,7 +533,7 @@ Window {
             active: win.previewShown
             ops: fileOps
             fileModel: win.fm ?? emptyModel
-            anchors { right: parent.right; top: tabStrip.bottom; bottom: parent.bottom; margins: 8; topMargin: 4 }
+            anchors { right: parent.right; top: tabStrip.bottom; bottom: shelfBar.top; margins: 8; topMargin: 4 }
             width: win.previewShown ? 260 : 0
             opacity: win.previewShown ? 1 : 0
             visible: opacity > 0 && win.fm !== null
@@ -536,9 +547,28 @@ Window {
 
         Rectangle { // fundo de leitura da área de arquivos
             visible: !win.settingsOpen
-            anchors { left: dock.right; right: previewPanel.visible ? previewPanel.left : parent.right; top: tabStrip.bottom; bottom: parent.bottom; leftMargin: 4; margins: 4 }
+            anchors { left: dock.right; right: previewPanel.visible ? previewPanel.left : parent.right; top: tabStrip.bottom; bottom: shelfBar.top; leftMargin: 4; margins: 4 }
             radius: Theme.radius - 4
             color: Theme.contentBacking
+        }
+
+        ShelfBar {
+            id: shelfBar
+            anchors { left: dock.right; right: parent.right; bottom: parent.bottom; leftMargin: 4; rightMargin: 4 }
+            opened: Settings.shelfOpen && !win.settingsOpen && win.height > 420
+            shelf: shelf
+            ops: fileOps
+            dest: win.fm && !win.fm.isTrash && win.fm.path.startsWith("/") && !win.fm.path.includes("::") ? win.fm.path : ""
+            onCloseRequested: Settings.shelfOpen = false
+            onReveal: path => win.newTab(fileOps.parentDir(path), path)
+            onTransferAll: move => fileOps.transfer(shelf.entries.filter(e => !e.missing).map(e => e.path), dest, move)
+        }
+        DropArea { // arrastar arquivos até a borda de baixo abre a Prateleira
+            anchors { left: dock.right; right: parent.right; bottom: parent.bottom }
+            height: 10
+            z: 20
+            enabled: !Settings.shelfOpen && !win.settingsOpen
+            onEntered: Settings.shelfOpen = true
         }
 
         // dois dedos para o lado no touchpad: direita = voltar, esquerda = avançar
@@ -585,7 +615,7 @@ Window {
             visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: Theme.dur(200) } }
             anchors {
-                left: dock.right; right: previewPanel.visible ? previewPanel.left : parent.right; top: tabStrip.bottom; bottom: parent.bottom
+                left: dock.right; right: previewPanel.visible ? previewPanel.left : parent.right; top: tabStrip.bottom; bottom: shelfBar.top
                 leftMargin: 4; rightMargin: previewPanel.visible ? 4 : win.split ? 6 : 0; bottomMargin: win.split ? 6 : 0
             }
             readonly property bool vertical: width < 640 // janela estreita: painéis um sobre o outro
@@ -636,6 +666,7 @@ Window {
                                                                         : "Copiar " + paths.length + (paths.length === 1 ? " item" : " itens") + " para…",
                                                                    move ? "Mover" : "Copiar", fileModel.path,
                                                                    dest => fileOps.transfer(paths, dest, move))
+                    onAddToShelf: paths => win.addToShelf(paths)
                     onRenameMany: paths => batchRename.show(paths)
                     onFocusRequested: i => { if (!win.settingsOpen) win.currentTab = i }
                     onExtractTo: paths => folderPicker.ask("Extrair para…", "Extrair", fileOps.parentDir(paths[0]),
@@ -820,6 +851,7 @@ Window {
           run: () => fm.selectedCount === 1 ? fm.renamingPath = fm.selectedPaths()[0] : batchRename.show(fm.selectedPaths()) },
         { id: "newFolder", label: "Nova pasta", group: "Arquivos", keys: ["Ctrl+Shift+N"], when: () => writable, run: () => tab.newFolder() },
         { id: "newFile", label: "Novo arquivo", group: "Arquivos", keys: ["Ctrl+Alt+N"], when: () => writable, run: () => tab.newFile() },
+        { id: "shelfAdd", label: "Pôr na Prateleira", group: "Arquivos", keys: ["Ctrl+Shift+S"], when: () => ready && fm.selectedCount > 0 && !fm.isTrash, run: () => addToShelf(fm.selectedPaths()) },
         { id: "properties", label: "Propriedades", group: "Arquivos", keys: ["Alt+Return", "Ctrl+I"], when: () => ready,
           run: () => showProperties(fm.selectedPaths().length ? fm.selectedPaths() : [fm.path]) },
         { id: "copyPath", label: "Copiar caminho", group: "Arquivos", keys: ["Ctrl+Shift+C"], when: () => ready,
@@ -858,6 +890,7 @@ Window {
         { id: "hidden", label: "Mostrar/ocultar arquivos ocultos", group: "Vista", keys: ["Ctrl+H"], when: () => ready, run: () => fm.showHidden = !fm.showHidden },
         { id: "extensions", label: "Mostrar/ocultar extensões", group: "Vista", keys: ["Ctrl+E"], when: () => ready, run: () => fm.showExtensions = !fm.showExtensions },
         { id: "preview", label: "Painel de prévia", group: "Vista", keys: ["F3"], when: () => true, run: () => Settings.previewPanel = !Settings.previewPanel },
+        { id: "shelf", label: "Mostrar/esconder a Prateleira", group: "Vista", keys: ["F7"], when: () => true, run: () => Settings.shelfOpen = !Settings.shelfOpen },
         { id: "sidebar", label: "Mostrar/esconder barra lateral", group: "Vista", keys: ["Ctrl+B", "F9"], when: () => true, run: () => toggleSidebar() },
         // com a Visualização Rápida aberta, o zoom vale para a imagem
         { id: "zoomIn", label: "Aumentar ícones", group: "Vista", keys: ["Ctrl+=", "Ctrl++"], when: () => true,

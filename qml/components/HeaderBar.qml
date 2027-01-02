@@ -129,6 +129,7 @@ Item {
         hidden: { icon: () => root.fileModel.showHidden ? "view-reveal-symbolic" : "view-conceal-symbolic", tip: "Arquivos ocultos", action: "hidden", checked: () => root.fileModel.showHidden },
         newFolder: { icon: () => "folder-new-symbolic", tip: "Nova pasta", action: "newFolder", visible: () => !root.fileModel.isTrash && !root.fileModel.path.startsWith("folio:") },
         preview: { icon: () => "view-dual-symbolic,view-sidebar-symbolic", tip: "Painel de prévia", action: "preview", checked: () => Settings.previewPanel },
+        shelf: { icon: () => "shelf-symbolic", tip: "Prateleira", action: "shelf", checked: () => Settings.shelfOpen },
         split: { icon: () => "view-split-symbolic", tip: "Dividir janela", action: "split" },
         newTab: { icon: () => "tab-new-symbolic", tip: "Nova aba", action: "newTab" },
         up: { icon: () => "go-up-symbolic", tip: "Pasta acima", action: "up", visible: () => root.navigator.canGoUp },
