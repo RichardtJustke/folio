@@ -20,10 +20,18 @@
 #include <QRegularExpression>
 #include <QProcess>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QUrl>
 #include <QtConcurrent>
+
+#include <fcntl.h>
+#include <linux/fs.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/xattr.h>
+#include <unistd.h>
 
 namespace {
 
@@ -72,45 +80,126 @@ qint64 treeSize(const QString &path)
     return total;
 }
 
+// etiquetas e outros atributos do usuário acompanham a cópia (quando o destino aceita)
+void copyUserAttributes(int in, int out)
+{
+    const auto size = flistxattr(in, nullptr, 0);
+    if (size <= 0)
+        return;
+    QByteArray names(size, 0);
+    const auto got = flistxattr(in, names.data(), names.size());
+    for (qsizetype at = 0; at < got;) {
+        const char *name = names.constData() + at;
+        at += qstrlen(name) + 1;
+        if (qstrncmp(name, "user.", 5) != 0)
+            continue;
+        const auto len = fgetxattr(in, name, nullptr, 0);
+        if (len < 0)
+            continue;
+        QByteArray value(len, 0);
+        if (fgetxattr(in, name, value.data(), value.size()) == len)
+            fsetxattr(out, name, value.constData(), len, 0);
+    }
+}
+
+// Copia o conteúdo pelo caminho mais rápido que o disco oferecer: compartilhar os blocos (btrfs, XFS),
+// copiar dentro do kernel ou, por último, ler e gravar. false com errno em caso de falha ou cancelamento.
+bool copyContents(int in, int out, qint64 size, FileOps::JobState &state, const Progress &progress)
+{
+    if (size > 0 && ioctl(out, FICLONE, in) == 0) {
+        progress(size);
+        return true;
+    }
+    bool moved = false;
+    while (size > 0) {
+        if (state.cancel)
+            return false;
+        const auto n = copy_file_range(in, nullptr, out, nullptr, kChunk * 8, 0);
+        if (n > 0) {
+            moved = true;
+            progress(n);
+        } else if (n == 0) {
+            break;
+        } else if (errno != EINTR) {
+            if (moved || errno == ENOSPC || errno == EDQUOT || errno == EIO)
+                return false;
+            break; // este par de discos não aceita: lê e grava
+        }
+    }
+    // também termina arquivos que dizem ter tamanho 0 mas têm conteúdo (/proc, /sys)
+    QByteArray buf(kChunk, Qt::Uninitialized);
+    for (;;) {
+        if (state.cancel)
+            return false;
+        const auto got = read(in, buf.data(), buf.size());
+        if (got == 0)
+            return true;
+        if (got < 0) {
+            if (errno == EINTR)
+                continue;
+            return false;
+        }
+        for (qsizetype at = 0; at < got;) {
+            const auto put = write(out, buf.constData() + at, got - at);
+            if (put < 0 && errno != EINTR)
+                return false;
+            at += qMax<qsizetype>(0, put);
+        }
+        progress(got);
+    }
+}
+
+// Grava num arquivo temporário ao lado e renomeia no fim: o destino nunca fica pela metade.
+// Sem fsync por arquivo (deixava milhares de arquivos pequenos 100× mais lentos); quem apaga a
+// origem ou termina num pendrive chama flushTo() uma vez só.
 bool copyFile(const QString &src, const QString &dst, FileOps::JobState &state, const Progress &progress, QString &err)
 {
-    QFile in(src);
-    if (!in.open(QIODevice::ReadOnly)) {
-        err = QStringLiteral("Não foi possível ler %1").arg(QFileInfo(src).fileName());
+    const auto fail = [&](const char *why) {
+        err = QString::fromUtf8(why).arg(QFileInfo(src).fileName());
         return false;
+    };
+    const int in = open(QFile::encodeName(src).constData(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (in < 0)
+        return fail("Não foi possível ler %1");
+    const auto closeIn = qScopeGuard([&] { close(in); });
+    struct stat st;
+    if (fstat(in, &st) != 0 || !S_ISREG(st.st_mode))
+        return fail("%1 não é um arquivo comum e não foi copiado");
+
+    QByteArray tmp = QFile::encodeName(QFileInfo(dst).absolutePath()) + "/.folio-XXXXXX";
+    const int out = mkostemp(tmp.data(), O_CLOEXEC);
+    if (out < 0)
+        return fail("Não foi possível criar %1");
+    bool ok = copyContents(in, out, st.st_size, state, progress);
+    const bool full = !ok && (errno == ENOSPC || errno == EDQUOT);
+    if (ok) {
+        if (st.st_size == 0)
+            progress(1);
+        copyUserAttributes(in, out);
+        fchmod(out, st.st_mode & 07777); // FAT e alguns servidores não guardam permissões: segue sem elas
+        const struct timespec times[2] = {st.st_atim, st.st_mtim};
+        futimens(out, times);
     }
-    QSaveFile out(dst); // escreve em temporário e renomeia no commit
-    out.setDirectWriteFallback(true);
-    if (!out.open(QIODevice::WriteOnly)) {
-        err = QStringLiteral("Não foi possível criar %1").arg(QFileInfo(dst).fileName());
-        return false;
-    }
-    QByteArray buf;
-    while (!in.atEnd()) {
-        if (state.cancel) {
-            out.cancelWriting();
+    ok = (close(out) == 0) && ok;
+    ok = ok && ::rename(tmp.constData(), QFile::encodeName(dst).constData()) == 0;
+    if (!ok) {
+        unlink(tmp.constData());
+        if (state.cancel)
             return false;
-        }
-        buf = in.read(kChunk);
-        if (out.write(buf) != buf.size()) {
-            out.cancelWriting();
-            err = QStringLiteral("Falha ao gravar %1 (disco cheio?)").arg(QFileInfo(dst).fileName());
-            return false;
-        }
-        progress(buf.size());
+        return full ? fail("Disco cheio ao gravar %1") : fail("Falha ao gravar %1");
     }
-    if (in.size() == 0)
-        progress(1);
-    if (!out.commit()) {
-        err = QStringLiteral("Falha ao gravar %1").arg(QFileInfo(dst).fileName());
-        return false;
-    }
-    const QFileInfo fi(src);
-    QFile::setPermissions(dst, fi.permissions());
-    QFile f(dst);
-    if (f.open(QIODevice::Append))
-        f.setFileTime(fi.lastModified(), QFileDevice::FileModificationTime);
     return true;
+}
+
+// espera o disco de destino gravar de fato tudo o que foi copiado
+bool flushTo(const QString &path)
+{
+    const int fd = open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0)
+        return false;
+    const bool ok = syncfs(fd) == 0;
+    close(fd);
+    return ok;
 }
 
 bool copyTree(const QString &src, const QString &dst, FileOps::JobState &state, const Progress &progress, QString &err)
@@ -170,6 +259,11 @@ bool moveOne(const QString &src, const QString &dst, FileOps::JobState &state, c
     if (!copyTree(src, dst, state, progress, err)) {
         if (state.cancel)
             removeTree(dst); // descarta cópia parcial; a origem segue intacta
+        return false;
+    }
+    // só apaga a origem com a cópia já garantida no disco
+    if (!flushTo(QFileInfo(dst).isSymLink() ? QFileInfo(dst).absolutePath() : dst)) {
+        err = QStringLiteral("Não foi possível confirmar a gravação de %1; o original foi mantido").arg(QFileInfo(src).fileName());
         return false;
     }
     removeTree(src);
@@ -427,17 +521,13 @@ void FileOps::transfer(const QStringList &sources, const QString &destDir, bool 
     if (sources.isEmpty())
         return;
     const auto dest = QDir::cleanPath(destDir);
-    // calcula o total de bytes antecipadamente para ETA
-    qint64 totalBytes = 0;
-    for (const auto &s : sources)
-        totalBytes += (move && sameDevice(s, dest)) ? 1 : treeSize(s);
-    m_bytesTotal = totalBytes;
-
-    Job job = [this, sources, dest, move, totalBytes](JobState &state, auto progress) {
+    QPointer<FileOps> self(this);
+    Job job = [this, self, sources, dest, move](JobState &state, auto progress) {
         JobResult res;
         qint64 total = 0, done = 0;
         for (const auto &s : sources)
             total += (move && sameDevice(s, dest)) ? 1 : treeSize(s);
+        QMetaObject::invokeMethod(qApp, [self, total] { if (self) self->m_bytesTotal = total; }, Qt::QueuedConnection);
         auto step = [&](qint64 bytes) {
             done += bytes;
             progress(total > 0 ? qMin(1.0, qreal(done) / total) : 1.0);
@@ -484,7 +574,12 @@ void FileOps::transfer(const QStringList &sources, const QString &destDir, bool 
                 res.done.append({src, dst});
             else if (!state.cancel)
                 res.errors << err;
+            else if (!move)
+                removeTree(dst); // cancelado: não deixa uma pasta copiada pela metade
         }
+        // pendrive, servidor…: "Copiado" só aparece quando já dá para desconectar
+        if (!move && !res.done.isEmpty() && !sameDevice(sources.first(), dest))
+            flushTo(dest);
         res.canceled = state.cancel;
         return res;
     };
@@ -780,7 +875,12 @@ void FileOps::runJob(const QString &label, const QString &doneMessage, Job job, 
     });
 
     QPointer<FileOps> self(this);
-    auto report = [self](qreal p) {
+    // no máximo ~30 avisos por segundo: um por arquivo entupia a interface
+    auto last = std::make_shared<QElapsedTimer>();
+    auto report = [self, last](qreal p) {
+        if (last->isValid() && last->elapsed() < 33 && p < 1)
+            return;
+        last->start();
         QMetaObject::invokeMethod(qApp, [self, p] { if (self) self->setProgress(p); }, Qt::QueuedConnection);
     };
     auto state = m_job;

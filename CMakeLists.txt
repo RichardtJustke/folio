@@ -136,3 +136,15 @@ install(CODE "
     file(WRITE \"\${_service}\" \"[D-BUS Service]\\nName=org.freedesktop.impl.portal.desktop.folio\\nExec=\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/folio --portal\\n\")
 ")
 install(FILES assets/folio.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+
+# Testes: cmake -S . -B build -DFOLIO_TESTS=ON && ctest --test-dir build
+option(FOLIO_TESTS "Compila os testes" OFF)
+if(FOLIO_TESTS)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    enable_testing()
+    add_executable(fileops_test tests/fileops_test.cpp src/FileOps.cpp src/FileOps.h src/Config.cpp src/Tags.cpp)
+    target_include_directories(fileops_test PRIVATE src)
+    target_link_libraries(fileops_test PRIVATE Qt6::Gui Qt6::Qml Qt6::Concurrent Qt6::DBus Qt6::Test)
+    add_test(NAME fileops COMMAND fileops_test)
+    set_tests_properties(fileops PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
