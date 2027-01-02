@@ -2,6 +2,20 @@
 
 Cada mudança é uma nova versão (Alpha 0.N), registrada aqui e tagueada no git (`v0.N-alpha`).
 
+## Alpha 0.40
+- **Mais rápido**: trocar de pasta e rolar reaproveita os itens e as miniaturas já montados; pastas grandes listam e ordenam antes; copiar usa o kernel (muitos arquivos pequenos terminam bem mais cedo) e não congela a janela.
+- **Visualização Rápida e painel de prévia (F3)**: código colorido, Markdown, PDF com todas as páginas, .docx, .odt, .pptx, planilhas (.xlsx, .ods, .csv), fontes, e o conteúdo de pastas e compactados. Mostra a posição ("3 de 42"), com botões de anterior, próximo e abrir; `F` abre em tela cheia. O PDF usa o Qt PDF, opcional: sem ele aparece a miniatura. Markdown nunca carrega imagens da internet.
+- **Vista Fotos** (Ctrl+4): as imagens e os vídeos da pasta num mosaico sem cortes, separados por mês.
+- **Prateleira** (F7): junte arquivos de várias pastas (arrastando ou com Ctrl+Shift+S) e copie, mova ou arraste todos de uma vez. Os arquivos não saem do lugar até você mandar, e a lista continua lá ao reabrir.
+- **Espaços de trabalho**: conjuntos de abas com nome, trocados com um clique ao lado das abas (ou Ctrl+Alt+Tab). Crie pelo botão direito numa aba ou pela paleta.
+- **Busca rápida (Ctrl+P)** por índice: resultados na hora, com o trecho destacado e filtros de tipo, tamanho e data.
+- **Fila de transferências**: um lote novo espera o atual; clique no progresso para pausar, cancelar, ver velocidade e tempo restante ou tirar algo da fila.
+- **Cada pasta lembra** a própria vista, ordenação e agrupamento (desliga em Configurações → Comportamento).
+- **Barra de status** com itens, seleção e espaço livre.
+- **Refazer** (Ctrl+Shift+Z ou Ctrl+Y) e **reabrir a última aba fechada** (Ctrl+Shift+T).
+- **Menu do botão direito**: recortar, copiar, renomear e excluir viraram botões no topo.
+- Correções: fechar o Folio durante a geração de miniaturas não derruba mais o processo; "Abrir como Administrador" abre na pasta pedida; arquivos com espaço no nome aparecem inteiros dentro de .zip, com tamanho e data; espaço livre voltou à barra lateral; a prévia no Início não mostra mais dados inventados; com a janela dividida, a imagem de arrastar não aparece mais sobre o outro painel.
+
 ## Alpha 0.39
 - **Arrastar mais visível**: a imagem que segue o cursor ficou maior, com a miniatura, a quantidade em destaque e o nome (ou "N itens"). A pasta embaixo do cursor cresce, e depois de confirmar os itens levantam e voam até ela.
 - **Confirmação antes de mover ou copiar** ao soltar numa pasta, na barra lateral ou numa aba. Desliga em Configurações → Comportamento.

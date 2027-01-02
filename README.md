@@ -6,10 +6,12 @@ Gerenciador de arquivos estilo Finder para Linux/Wayland — Qt 6 + QML, backend
 
 - Grade agrupada por data (Hoje, Ontem, Últimos 7 dias, Mais antigos) ou lista com colunas ordenáveis
 - Abas, histórico voltar/avançar, favoritos configuráveis, drives montados com ejetar
-- Miniaturas freedesktop (`~/.cache/thumbnails`, usa os `.thumbnailer` do sistema) e Visualização Rápida (Espaço)
+- Miniaturas freedesktop (`~/.cache/thumbnails`, usa os `.thumbnailer` do sistema) e Visualização Rápida (Espaço): imagem, vídeo, áudio, código, Markdown, PDF, documentos, planilhas, fontes, pastas e compactados
+- Vista Fotos, Prateleira (juntar arquivos de várias pastas) e espaços de trabalho (conjuntos de abas)
+- Busca rápida por índice (Ctrl+P), com filtros de tipo, tamanho e data
 - Busca na pasta atual ou em subpastas
 - Arrastar e soltar (inclusive entre apps), seleção por retângulo
-- Copiar/mover com progresso, cancelar e diálogo de conflito; desfazer (Ctrl+Z)
+- Copiar/mover com fila, pausa, progresso e diálogo de conflito; desfazer e refazer
 - Lixeira freedesktop: mover, restaurar, excluir permanentemente, esvaziar
 
 ## Estrutura
@@ -26,6 +28,10 @@ folio/
 │   ├── Thumbnailer.*       # image://thumb/<id> — cache e geração de miniaturas
 │   ├── FileModel.*         # listagem/busca assíncronas, ordenação, filtro, seleção, watcher
 │   ├── RowModel.*          # linhas (cabeçalho | N itens) para ListView virtualizado
+│   ├── PhotoRows.*         # mosaico da vista Fotos (linhas justificadas, por mês)
+│   ├── Preview.*           # texto, código, Markdown, documentos e planilhas para a prévia
+│   ├── FileIndex.*  QuickFind.*  # índice da busca rápida
+│   ├── Shelf.*             # Prateleira
 │   ├── Navigator.*         # histórico
 │   ├── FileOps.*           # transferências, conflitos, desfazer, lixeira, clipboard, DnD
 │   ├── PlacesModel.*       # favoritos + volumes (/proc/self/mounts)
@@ -36,7 +42,8 @@ folio/
         ├── BrowserTab  TabStrip  HeaderBar  NavPill  SearchField  TrafficLights
         ├── Sidebar  SidebarItem
         ├── FileGrid  FileTile  FileListRow  ListHeader  FileInteraction  RenameField
-        ├── FolderIcon  SectionHeader  QuickLook
+        ├── FolderIcon  SectionHeader  PhotosView  ColumnView
+        ├── QuickLook  PreviewPanel  TextPreview  PdfPreview  ShelfBar  TransferPanel
         └── GlassMenu  GlassMenuItem  GlassPopup  DialogButton  ConfirmDialog  ConflictDialog
             ResizeHandles  Toast
 ```
@@ -47,6 +54,7 @@ folio/
 sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-declarative qt6-svg xdg-utils udisks2
 # opcional: tema de ícones com mais tipos de arquivo
 sudo pacman -S papirus-icon-theme ffmpegthumbnailer   # mais ícones, miniaturas de vídeo
+sudo pacman -S qt6-webengine   # PDF com todas as páginas na prévia
 ```
 
 ## Build e instalação
@@ -88,7 +96,7 @@ hyprctl reload
   "iconTheme": "",        // vazio = qt6ct/gsettings/Adwaita
   "showHidden": false,
   "groupByDate": true,
-  "viewMode": "grid",     // "grid" | "list"
+  "viewMode": "grid",     // "grid" | "list" | "column" | "photos"
   "sortKey": "name",      // "name" | "modified" | "size" | "type"
   "sortDescending": false
 }
@@ -104,14 +112,20 @@ Favoritos também via menu de contexto (“Adicionar aos Favoritos” / “Remov
 | Espaço | Visualização Rápida |
 | Alt+← / Backspace, Alt+→, Alt+↑, Alt+Home | Voltar, avançar, subir, pasta pessoal |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copiar / recortar / colar |
-| Ctrl+Z | Desfazer |
+| Ctrl+Z / Ctrl+Shift+Z | Desfazer / refazer |
+| Ctrl+Shift+S / F7 | Pôr na Prateleira / mostrar a Prateleira |
+| Ctrl+P / Ctrl+Shift+P | Busca rápida / paleta de comandos |
+| F3 | Painel de prévia |
+| ←/→ e F na Visualização Rápida | Anterior/próximo, tela cheia |
 | Delete / Shift+Delete | Lixeira / excluir permanentemente |
 | F2 | Renomear |
 | Ctrl+Shift+N | Nova pasta |
 | Ctrl+F / Ctrl+L | Buscar |
-| Ctrl+1 / Ctrl+2 | Ícones / lista |
+| Ctrl+1 / 2 / 3 / 4 | Ícones / lista / colunas / Fotos |
 | Ctrl+H | Mostrar/ocultar ocultos |
 | Ctrl+T / Ctrl+W / Ctrl+Tab | Nova aba / fechar aba / próxima aba |
+| Ctrl+Shift+T | Reabrir a última aba fechada |
+| Ctrl+Alt+Tab | Próximo espaço de trabalho |
 | Ctrl+\ / F6 | Dividir a janela (duas abas lado a lado) |
 | Clique do meio numa pasta | Abrir em nova aba |
 | Ctrl+A, setas, Shift+setas, Ctrl/Shift+clique, arrastar no vazio | Seleção |
