@@ -27,6 +27,8 @@ class FileOps : public QObject
     Q_PROPERTY(QStringList cutPaths READ cutPaths NOTIFY canPasteChanged) // recortados (Ctrl+X): aparecem esmaecidos
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoChanged)
     Q_PROPERTY(QString undoLabel READ undoLabel NOTIFY undoChanged)
+    Q_PROPERTY(bool canRedo READ canRedo NOTIFY undoChanged)
+    Q_PROPERTY(QString redoLabel READ redoLabel NOTIFY undoChanged)
     Q_PROPERTY(QString trashDir READ trashDir CONSTANT)
     // com confirmDrops, soltar arquivos numa pasta emite dropRequested em vez de mover/copiar direto
     Q_PROPERTY(bool confirmDrops MEMBER m_confirmDrops NOTIFY confirmDropsChanged)
@@ -63,6 +65,8 @@ public:
     QStringList cutPaths() const { return m_cutPaths; }
     bool canUndo() const { return !m_undo.isEmpty(); }
     QString undoLabel() const;
+    bool canRedo() const { return !m_redo.isEmpty(); }
+    QString redoLabel() const;
     QString trashDir() const;
 
     Q_INVOKABLE QString startPath() const; // argv[1] ou $HOME
@@ -83,6 +87,7 @@ public:
     Q_INVOKABLE int renameMany(const QStringList &paths, const QStringList &newNames);
     Q_INVOKABLE QString createFolder(const QString &parentDir);
     Q_INVOKABLE void undo();
+    Q_INVOKABLE void redo();
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void resolveConflict(int choice, bool applyToAll);
 
@@ -171,6 +176,7 @@ private:
     struct UndoEntry {
         UndoKind kind;
         Pairs pairs;
+        QStringList trashed = {}; // ao desfazer: onde cada item ficou na Lixeira (vazio = pasta vazia, só removida)
     };
     using Job = std::function<JobResult(JobState &, std::function<void(qreal)>)>;
 
@@ -178,12 +184,15 @@ private:
     void runJob(const QString &label, const QString &doneMessage, Job job,
                 std::function<void(const JobResult &)> onDone = {});
     void pushUndo(UndoKind kind, const Pairs &pairs);
+    void keepUndo(const UndoEntry &entry); // sem apagar o que dá para refazer
+    static QString undoName(UndoKind kind);
     int askConflict(JobState &state, const QString &name, const QString &destDir, bool isDir);
     void setBusy(bool b, const QString &label = {});
     void setProgress(qreal p);
 
     std::shared_ptr<JobState> m_job;
     QList<UndoEntry> m_undo;
+    QList<UndoEntry> m_redo;
     QString m_busyLabel;
     qint64 m_bytesPerSec = 0;
     int m_etaSeconds = -1;

@@ -226,6 +226,10 @@ Window {
         onDropRequested: (sources, destDir, move) => win.confirmDrop(sources, destDir, move)
         onErrorOccurred: msg => { toast.show(msg, true); toast.shake(); if (win.tab && win.fm) win.tab.view.shake(win.fm.selectedPaths()) }
         onFinished: msg => {
+            if (msg === "Desfeito") {
+                toast.show(msg, false, fileOps.canRedo ? "Refazer" : "", fileOps.canRedo ? () => fileOps.redo() : null)
+                return
+            }
             const canUndo = fileOps.canUndo
             const label = fileOps.undoLabel
             toast.show(msg, false, canUndo ? (label || "Desfazer") : "", canUndo ? () => fileOps.undo() : null)
@@ -790,6 +794,7 @@ Window {
         { id: "cut", label: "Recortar", group: "Arquivos", keys: ["Ctrl+X"], when: () => ready && !fm.isTrash, run: () => fileOps.cut(fm.selectedPaths()) },
         { id: "paste", label: "Colar", group: "Arquivos", keys: ["Ctrl+V"], when: () => writable, run: () => fileOps.paste(fm.path) },
         { id: "undo", label: "Desfazer", group: "Arquivos", keys: ["Ctrl+Z"], when: () => ready, run: () => fileOps.undo() },
+        { id: "redo", label: "Refazer", group: "Arquivos", keys: ["Ctrl+Shift+Z", "Ctrl+Y"], when: () => ready && fileOps.canRedo, run: () => fileOps.redo() },
         { id: "trash", label: "Mover para a Lixeira", group: "Arquivos", keys: ["Delete"], when: () => ready, run: () => requestDelete(fm.selectedPaths(), false) },
         { id: "delete", label: "Excluir permanentemente", group: "Arquivos", keys: ["Shift+Delete"], when: () => ready, run: () => requestDelete(fm.selectedPaths(), true) },
         { id: "rename", label: "Renomear", group: "Arquivos", keys: ["F2"], when: () => ready && fm.selectedCount >= 1 && !fm.isTrash,

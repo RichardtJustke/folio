@@ -355,18 +355,26 @@ QString FileOps::trashDir() const
     return homeTrash() + "/files";
 }
 
-QString FileOps::undoLabel() const
+QString FileOps::undoName(UndoKind kind)
 {
-    if (m_undo.isEmpty())
-        return {};
-    switch (m_undo.last().kind) {
-    case UndoKind::Copy: return QStringLiteral("Desfazer Cópia");
-    case UndoKind::Move: return QStringLiteral("Desfazer Movimentação");
-    case UndoKind::Rename: return QStringLiteral("Desfazer Renomeação");
-    case UndoKind::Trash: return QStringLiteral("Desfazer Mover para a Lixeira");
-    case UndoKind::Mkdir: return QStringLiteral("Desfazer Nova Pasta");
+    switch (kind) {
+    case UndoKind::Copy: return QStringLiteral("Cópia");
+    case UndoKind::Move: return QStringLiteral("Movimentação");
+    case UndoKind::Rename: return QStringLiteral("Renomeação");
+    case UndoKind::Trash: return QStringLiteral("Mover para a Lixeira");
+    case UndoKind::Mkdir: return QStringLiteral("Criação");
     }
     return {};
+}
+
+QString FileOps::undoLabel() const
+{
+    return m_undo.isEmpty() ? QString() : QStringLiteral("Desfazer ") + undoName(m_undo.last().kind);
+}
+
+QString FileOps::redoLabel() const
+{
+    return m_redo.isEmpty() ? QString() : QStringLiteral("Refazer ") + undoName(m_redo.last().kind);
 }
 
 void FileOps::open(const QString &path)
@@ -785,7 +793,13 @@ void FileOps::pushUndo(UndoKind kind, const Pairs &pairs)
 {
     if (pairs.isEmpty())
         return;
-    m_undo.append({kind, pairs});
+    m_redo.clear(); // ação nova: o que foi desfeito antes já não se encaixa
+    keepUndo({kind, pairs});
+}
+
+void FileOps::keepUndo(const UndoEntry &entry)
+{
+    m_undo.append(entry);
     while (m_undo.size() > kMaxUndo)
         m_undo.removeFirst();
     emit undoChanged();
@@ -808,31 +822,32 @@ void FileOps::undo()
             back.append({to, from});
             blocked = blocked || (QFileInfo::exists(from) && !renamed.contains(from)); // nome antigo ocupado
         }
-        if (blocked || !renamePairs(back))
+        if (blocked || !renamePairs(back)) {
             emit errorOccurred(QStringLiteral("Não foi possível desfazer a renomeação"));
-        else
-            emit finished(QStringLiteral("Desfeito"));
-        return;
-    }
-    if (entry.kind == UndoKind::Mkdir) {
-        const auto dir = entry.pairs.first().second;
-        if (QDir().rmdir(dir) || QFile::moveToTrash(dir))
-            emit finished(QStringLiteral("Desfeito"));
-        else
-            emit errorOccurred(QStringLiteral("Não foi possível desfazer"));
+            return;
+        }
+        m_redo.append(entry);
+        emit undoChanged();
+        emit finished(QStringLiteral("Desfeito"));
         return;
     }
 
-    const auto kind = entry.kind;
-    const auto pairs = entry.pairs;
-    runJob(QStringLiteral("Desfazendo"), QStringLiteral("Desfeito"), [kind, pairs](JobState &state, auto progress) {
+    auto undone = std::make_shared<UndoEntry>(UndoEntry{entry.kind, {}});
+    runJob(QStringLiteral("Desfazendo"), QStringLiteral("Desfeito"), [entry, undone](JobState &state, auto progress) {
         JobResult res;
-        for (int i = 0; i < pairs.size() && !state.cancel; ++i) {
-            const auto &[from, to] = pairs.at(i);
-            QString err;
-            switch (kind) {
+        for (int i = 0; i < entry.pairs.size() && !state.cancel; ++i) {
+            const auto &[from, to] = entry.pairs.at(i);
+            QString err, inTrash;
+            bool ok = false;
+            switch (entry.kind) {
+            case UndoKind::Mkdir: // pasta ainda vazia só some; com conteúdo vai para a Lixeira
+                ok = QDir().rmdir(to) || QFile::moveToTrash(to, &inTrash);
+                if (!ok)
+                    res.errors << QStringLiteral("Falha ao remover %1").arg(QFileInfo(to).fileName());
+                break;
             case UndoKind::Copy: // cópias vão para a Lixeira (recuperáveis)
-                if (!QFile::moveToTrash(to))
+                ok = QFile::moveToTrash(to, &inTrash);
+                if (!ok)
                     res.errors << QStringLiteral("Falha ao remover %1").arg(QFileInfo(to).fileName());
                 break;
             case UndoKind::Move:
@@ -842,17 +857,89 @@ void FileOps::undo()
                     break;
                 }
                 QDir().mkpath(QFileInfo(from).absolutePath());
-                if (!moveOne(to, from, state, [](qint64) {}, err))
+                ok = moveOne(to, from, state, [](qint64) {}, err);
+                if (!ok)
                     res.errors << QStringLiteral("Falha ao restaurar %1").arg(QFileInfo(from).fileName());
-                else if (kind == UndoKind::Trash)
+                else if (entry.kind == UndoKind::Trash)
                     QFile::remove(trashInfoFor(to));
                 break;
-            default:
+            case UndoKind::Rename:
                 break;
             }
-            progress(qreal(i + 1) / pairs.size());
+            if (ok) {
+                undone->pairs.append({from, to});
+                undone->trashed.append(inTrash);
+            }
+            progress(qreal(i + 1) / entry.pairs.size());
         }
         return res;
+    }, [this, undone](const JobResult &) {
+        if (undone->pairs.isEmpty())
+            return;
+        m_redo.append(*undone);
+        emit undoChanged();
+    });
+}
+
+void FileOps::redo()
+{
+    if (m_redo.isEmpty() || m_busy)
+        return;
+    const auto entry = m_redo.takeLast();
+    emit undoChanged();
+
+    if (entry.kind == UndoKind::Rename) {
+        QSet<QString> sources;
+        for (const auto &[from, to] : entry.pairs)
+            sources.insert(from);
+        bool blocked = false;
+        for (const auto &[from, to] : entry.pairs)
+            blocked = blocked || (QFileInfo::exists(to) && !sources.contains(to)); // nome novo ocupado
+        if (blocked || !renamePairs(entry.pairs)) {
+            emit errorOccurred(QStringLiteral("Não foi possível refazer a renomeação"));
+            return;
+        }
+        keepUndo(entry);
+        emit finished(QStringLiteral("Refeito"));
+        return;
+    }
+
+    auto redone = std::make_shared<UndoEntry>(UndoEntry{entry.kind, {}});
+    runJob(QStringLiteral("Refazendo"), QStringLiteral("Refeito"), [entry, redone](JobState &state, auto progress) {
+        JobResult res;
+        for (int i = 0; i < entry.pairs.size() && !state.cancel; ++i) {
+            const auto &[from, to] = entry.pairs.at(i);
+            const auto inTrash = entry.trashed.value(i);
+            QString err, target = to;
+            bool ok = false;
+            if (entry.kind == UndoKind::Trash) {
+                ok = QFile::moveToTrash(from, &target); // pode ganhar outro nome na Lixeira
+                if (!ok)
+                    res.errors << QStringLiteral("Falha ao mover %1 para a Lixeira").arg(QFileInfo(from).fileName());
+            } else if (QFileInfo::exists(to) || QFileInfo(to).isSymLink()) {
+                res.errors << QStringLiteral("%1 já existe").arg(QFileInfo(to).fileName());
+            } else {
+                if (entry.kind == UndoKind::Move) {
+                    QDir().mkpath(QFileInfo(to).absolutePath());
+                    ok = moveOne(from, to, state, [](qint64) {}, err);
+                } else if (inTrash.isEmpty()) {
+                    ok = QDir().mkdir(to);
+                } else { // cópia ou item criado: volta da Lixeira
+                    ok = moveOne(inTrash, to, state, [](qint64) {}, err);
+                    if (ok)
+                        QFile::remove(trashInfoFor(inTrash));
+                }
+                if (!ok)
+                    res.errors << QStringLiteral("Falha ao refazer %1").arg(QFileInfo(to).fileName());
+            }
+            if (ok)
+                redone->pairs.append({from, target});
+            progress(qreal(i + 1) / entry.pairs.size());
+        }
+        return res;
+    }, [this, redone](const JobResult &) {
+        if (!redone->pairs.isEmpty())
+            keepUndo(*redone);
     });
 }
 

@@ -649,6 +649,11 @@ Item {
             visible: root.ops.canUndo && !root.ops.busy
             onTriggered: root.ops.undo()
         }
+        GlassMenuItem {
+            text: root.ops.redoLabel || "Refazer"
+            visible: root.ops.canRedo && !root.ops.busy
+            onTriggered: root.ops.redo()
+        }
         GlassMenuItem { text: "Esvaziar Lixeira…"; visible: root.fileModel.isTrash; onTriggered: root.requestEmptyTrash() }
         Separator {}
         GlassMenuItem { text: "Exibir"; submenu: true; onTriggered: viewMenu.popup() }

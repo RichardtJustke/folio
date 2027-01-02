@@ -144,6 +144,81 @@ private slots:
         QCOMPARE(get("a.txt"), QByteArray("1"));
     }
 
+    void undoAndRedoEveryKind()
+    {
+        put("a.txt", "a");
+        // mover
+        m_ops->transfer({at("a.txt")}, at("dest"), true);
+        wait();
+        m_ops->undo();
+        wait();
+        QCOMPARE(get("a.txt"), QByteArray("a"));
+        QVERIFY(m_ops->canRedo());
+        m_ops->redo();
+        wait();
+        QCOMPARE(get("dest/a.txt"), QByteArray("a"));
+        QVERIFY(!QFileInfo::exists(at("a.txt")));
+        m_ops->undo(); // o refeito também se desfaz
+        wait();
+        // copiar
+        m_ops->transfer({at("a.txt")}, at("dest"), false);
+        wait();
+        m_ops->undo();
+        wait();
+        QVERIFY(names("dest").isEmpty());
+        m_ops->redo();
+        wait();
+        QCOMPARE(get("dest/a.txt"), QByteArray("a"));
+        // Lixeira
+        m_ops->trash({at("a.txt")});
+        wait();
+        m_ops->undo();
+        wait();
+        QCOMPARE(get("a.txt"), QByteArray("a"));
+        m_ops->redo();
+        wait();
+        QVERIFY(!QFileInfo::exists(at("a.txt")));
+        m_ops->undo();
+        wait();
+        QCOMPARE(get("a.txt"), QByteArray("a"));
+        // renomear
+        QCOMPARE(m_ops->rename(at("a.txt"), "b.txt"), at("b.txt"));
+        QVERIFY(!m_ops->canRedo()); // ação nova descarta o refazer
+        m_ops->undo();
+        QCOMPARE(get("a.txt"), QByteArray("a"));
+        m_ops->redo();
+        QCOMPARE(get("b.txt"), QByteArray("a"));
+        // pasta vazia e pasta que ganhou conteúdo
+        const auto dir = m_ops->createFolder(at("dest"));
+        m_ops->undo();
+        wait();
+        QVERIFY(!QFileInfo::exists(dir));
+        m_ops->redo();
+        wait();
+        QVERIFY(QFileInfo(dir).isDir());
+        put("dest/Nova pasta/c.txt", "c");
+        m_ops->undo();
+        wait();
+        QVERIFY(!QFileInfo::exists(dir));
+        m_ops->redo();
+        wait();
+        QCOMPARE(get("dest/Nova pasta/c.txt"), QByteArray("c"));
+    }
+
+    void redoNeverOverwrites()
+    {
+        put("a.txt", "a");
+        m_ops->transfer({at("a.txt")}, at("dest"), true);
+        wait();
+        m_ops->undo();
+        wait();
+        put("dest/a.txt", "outro");
+        m_ops->redo();
+        wait();
+        QCOMPARE(get("dest/a.txt"), QByteArray("outro"));
+        QCOMPARE(get("a.txt"), QByteArray("a"));
+    }
+
     void manySmallFiles()
     {
         for (int i = 0; i < 1000; ++i)
