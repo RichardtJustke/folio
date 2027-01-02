@@ -255,7 +255,7 @@ Item {
         objectName: "fileList" // medições (FOLIO_BENCH)
         readonly property FileModel fileModel: root.fileModel
         visible: !root.columnMode
-        anchors { left: parent.left; right: parent.right; top: listHeader.bottom; bottom: parent.bottom; leftMargin: root.hMargin; rightMargin: root.hMargin }
+        anchors { left: parent.left; right: parent.right; top: listHeader.bottom; bottom: statusBar.top; leftMargin: root.hMargin; rightMargin: root.hMargin }
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         reuseItems: true
@@ -421,7 +421,7 @@ Item {
     ColumnView {
         id: columnView
         visible: root.columnMode
-        anchors.fill: parent
+        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: statusBar.top }
         fileModel: root.fileModel
         ops: root.ops
         places: root.places
@@ -439,8 +439,41 @@ Item {
         onOpenTerminalHere: dir => root.openTerminalHere(dir)
     }
 
+    Item { // barra de status: itens, seleção e espaço livre
+        id: statusBar
+        visible: Settings.statusBar
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        height: visible ? 26 : 0
+        Rectangle { anchors { left: parent.left; right: parent.right; leftMargin: root.hMargin; rightMargin: root.hMargin } height: 1; color: Theme.border }
+        Text {
+            anchors { left: parent.left; leftMargin: root.hMargin + 4; right: freeText.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
+            elide: Text.ElideRight
+            color: Theme.textFaint
+            font.pixelSize: 11
+            text: {
+                const fm = root.fileModel, n = fm.selectedCount
+                let t = Theme.itemsLabel(fm.count)
+                if (n > 0) {
+                    t += "  ·  " + (n === 1 ? "1 selecionado" : n + " selecionados")
+                    const one = n === 1 ? root.currentEntry : null
+                    if (!one || !one.isDir) t += " (" + Theme.sizeLabel(fm.selectedBytes) + ")"
+                    if (one && one.modified) t += "  ·  Modificado: " + Theme.dateLabel(one.modified)
+                }
+                return t
+            }
+        }
+        Text {
+            id: freeText
+            anchors { right: parent.right; rightMargin: root.hMargin + 4; verticalCenter: parent.verticalCenter }
+            visible: root.width > 380 && root.fileModel.freeBytes >= 0
+            text: Theme.sizeLabel(root.fileModel.freeBytes) + " livres"
+            color: Theme.textFaint
+            font.pixelSize: 11
+        }
+    }
+
     Text { // aviso de limite na busca
-        anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter; bottomMargin: 6 }
+        anchors { bottom: statusBar.top; horizontalCenter: parent.horizontalCenter; bottomMargin: 6 }
         visible: root.fileModel.count > 0 && root.fileModel.error !== ""
         text: root.fileModel.error
         color: Theme.textFaint
@@ -644,6 +677,7 @@ Item {
             tick: root.fileModel.showExtensions
             onTriggered: root.fileModel.showExtensions = !root.fileModel.showExtensions
         }
+        GlassMenuItem { text: "Barra de Status"; tick: Settings.statusBar; onTriggered: Settings.statusBar = !Settings.statusBar }
     }
 
     GlassMenu {

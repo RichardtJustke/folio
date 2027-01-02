@@ -37,6 +37,8 @@ class FileModel : public QObject
     Q_PROPERTY(RowModel *rows READ rows CONSTANT)
     Q_PROPERTY(int selectionRevision READ selectionRevision NOTIFY selectionChanged)
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
+    Q_PROPERTY(qint64 selectedBytes READ selectedBytes NOTIFY selectionChanged) // soma dos arquivos selecionados
+    Q_PROPERTY(qint64 freeBytes READ freeBytes NOTIFY reloaded) // livres no disco da pasta; -1 = não se sabe
     Q_PROPERTY(int currentIndex READ currentIndex WRITE setCurrentIndex NOTIFY currentIndexChanged)
     Q_PROPERTY(QString renamingPath READ renamingPath WRITE setRenamingPath NOTIFY renamingPathChanged)
     // seletor de arquivos: só mostra pastas e arquivos que batem ("*.png" ou "mime:image/*"); vazio = tudo
@@ -79,6 +81,8 @@ public:
     RowModel *rows() { return &m_rows; }
     int selectionRevision() const { return m_selectionRevision; }
     int selectedCount() const { return m_selected.size(); }
+    qint64 selectedBytes() const;
+    qint64 freeBytes() const { return m_freeBytes; }
     int currentIndex() const { return m_current; }
     void setCurrentIndex(int i);
     QString renamingPath() const { return m_renamingPath; }
@@ -150,6 +154,7 @@ private:
     QTimer m_searchDebounce;
     std::shared_ptr<std::atomic_bool> m_cancel;
     quint64 m_generation = 0;
+    qint64 m_freeBytes = -1;
     int m_columns = 6;
     int m_current = -1;
     int m_anchor = -1;

@@ -793,6 +793,13 @@ Rectangle {
                 Toggle { on: Settings.gitIntegration; onToggled: v => Settings.gitIntegration = v }
             }
             Line {
+                page: "window"
+                label: "Barra de status"
+                hint: "Quantidade de itens, tamanho da seleção e espaço livre, embaixo dos arquivos"
+                keywords: "rodapé contagem itens selecionados espaço livre disco"
+                Toggle { on: Settings.statusBar; onToggled: v => Settings.statusBar = v }
+            }
+            Line {
                 page: "behavior"
                 label: "Perguntar antes de mover ao arrastar"
                 hint: "Soltar arquivos numa pasta pede confirmação antes de mover ou copiar"

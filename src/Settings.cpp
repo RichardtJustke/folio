@@ -34,6 +34,7 @@ Settings::Settings(QObject *parent) : QObject(parent)
     m_sidebar = c.value("sidebarMode").toString(m_sidebar);
     m_singleClick = c.value("singleClick").toBool(m_singleClick);
     m_confirmDrop = c.value("confirmDrop").toBool(m_confirmDrop);
+    m_statusBar = c.value("statusBar").toBool(m_statusBar);
     m_confirmTrash = c.value("confirmTrash").toBool(m_confirmTrash);
     m_listPreviews = c.value("showPreviewsInList").toBool(m_listPreviews);
     m_terminal = c.value("terminal").toString();
@@ -177,6 +178,7 @@ void Settings::setFontSize(int v) { set(m_fontSize, qBound(10, v, 18), "fontSize
 void Settings::setWindowControls(const QString &v) { set(m_controls, v, "windowControls"); }
 void Settings::setSidebarMode(const QString &v) { set(m_sidebar, v, "sidebarMode"); }
 void Settings::setSingleClick(bool v) { set(m_singleClick, v, "singleClick"); }
+void Settings::setStatusBar(bool v) { set(m_statusBar, v, "statusBar"); }
 void Settings::setConfirmDrop(bool v) { set(m_confirmDrop, v, "confirmDrop"); }
 void Settings::setConfirmTrash(bool v) { set(m_confirmTrash, v, "confirmTrash"); }
 void Settings::setShowPreviewsInList(bool v) { set(m_listPreviews, v, "showPreviewsInList"); }

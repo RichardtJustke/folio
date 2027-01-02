@@ -841,6 +841,7 @@ Window {
           run: () => quickLook.shown ? quickLook.zoomBy(0.8) : zoom(-8) },
         { id: "zoomReset", label: "Tamanho padrão dos ícones", group: "Vista", keys: ["Ctrl+0"], when: () => true,
           run: () => quickLook.shown ? quickLook.resetZoom() : Settings.iconSize = 76 },
+        { id: "statusBar", label: "Mostrar/ocultar barra de status", group: "Vista", keys: [], when: () => true, run: () => Settings.statusBar = !Settings.statusBar },
         { id: "fullscreen", label: "Tela cheia", group: "Vista", keys: ["F11"], when: () => true, run: () => toggleFullscreen() },
         // Git (pasta dentro de um repositório)
         { id: "gitNewBranch", label: "Git: nova branch…", group: "Git", keys: [], when: () => inRepo,

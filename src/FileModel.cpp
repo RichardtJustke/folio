@@ -20,6 +20,7 @@
 #include "Tags.h"
 #include "FileOps.h"
 #include <QStandardPaths>
+#include <QStorageInfo>
 #include <QtConcurrent>
 
 namespace {
@@ -29,6 +30,7 @@ constexpr int kMaxSearchResults = 5000;
 struct Listing {
     QList<FileEntry> entries;
     QString error;
+    qint64 freeBytes = -1;
 };
 
 DateSection sectionFor(const QDateTime &dt, const QDate &today)
@@ -225,6 +227,9 @@ Listing listDirectory(const QString &path, bool showHidden)
     out.entries.reserve(infos.size());
     for (const auto &fi : infos)
         out.entries.append(makeEntry(fi, filters, true, today));
+    const QStorageInfo disk(path); // aqui, fora da interface: um servidor fora do ar faria isto esperar
+    if (disk.isValid() && disk.isReady() && disk.bytesTotal() > 0)
+        out.freeBytes = disk.bytesAvailable();
     return out;
 }
 
@@ -706,6 +711,8 @@ void FileModel::reload()
     connect(watcher, &QFutureWatcher<Listing>::finished, this, [this, watcher, gen] {
         auto res = watcher->result();
         watcher->deleteLater();
+        if (gen == m_generation)
+            m_freeBytes = res.freeBytes;
         applyEntries(std::move(res.entries), res.error, gen);
     });
     if (m_recursive && !m_query.isEmpty())
@@ -938,6 +945,16 @@ void FileModel::selectPath(const QString &path)
         }
     }
     m_pendingSelect = path; // seleciona quando aparecer no próximo reload
+}
+
+qint64 FileModel::selectedBytes() const
+{
+    qint64 sum = 0;
+    if (!m_selected.isEmpty())
+        for (const auto &e : m_entries)
+            if (!e.isDir && m_selected.contains(e.path))
+                sum += e.size;
+    return sum;
 }
 
 QStringList FileModel::selectedPaths() const

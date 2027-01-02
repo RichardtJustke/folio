@@ -22,6 +22,7 @@ class Settings : public QObject
     Q_PROPERTY(QString sidebarMode READ sidebarMode WRITE setSidebarMode NOTIFY changed)    // auto | autohide | full | compact | hidden
     Q_PROPERTY(bool singleClick READ singleClick WRITE setSingleClick NOTIFY changed)
     Q_PROPERTY(bool confirmDrop READ confirmDrop WRITE setConfirmDrop NOTIFY changed)
+    Q_PROPERTY(bool statusBar READ statusBar WRITE setStatusBar NOTIFY changed)
     Q_PROPERTY(bool confirmTrash READ confirmTrash WRITE setConfirmTrash NOTIFY changed)
     Q_PROPERTY(bool showPreviewsInList READ showPreviewsInList WRITE setShowPreviewsInList NOTIFY changed)
     Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY changed)
@@ -64,6 +65,8 @@ public:
     bool singleClick() const { return m_singleClick; }
     bool confirmDrop() const { return m_confirmDrop; }
     void setConfirmDrop(bool v);
+    bool statusBar() const { return m_statusBar; }
+    void setStatusBar(bool v);
     bool confirmTrash() const { return m_confirmTrash; }
     bool showPreviewsInList() const { return m_listPreviews; }
     QString terminal() const { return m_terminal; }
@@ -152,6 +155,7 @@ private:
     QString m_sidebar = QStringLiteral("auto");
     bool m_singleClick = false;
     bool m_confirmDrop = true;
+    bool m_statusBar = true;
     bool m_confirmTrash = true;
     bool m_listPreviews = true;
     QString m_terminal;
