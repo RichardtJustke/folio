@@ -310,14 +310,23 @@ FileOps::FileOps(QObject *parent) : QObject(parent)
     readCut();
 }
 
-QString FileOps::startPath() const
+// o primeiro argumento que não é uma opção ("folio --new-window ~/Downloads")
+static QString pathArgument()
 {
     const auto args = QCoreApplication::arguments();
-    if (args.size() > 1) {
-        const auto arg = args.at(1);
-        if (arg.startsWith(QLatin1String("folio:"))) // páginas do próprio Folio (folio:home, folio:recent)
-            return arg;
-        QFileInfo fi(arg.startsWith("file://") ? QUrl(arg).toLocalFile() : Config::expand(arg));
+    for (const auto &a : args.mid(1))
+        if (!a.startsWith(QLatin1String("--")))
+            return a;
+    return {};
+}
+
+QString FileOps::startPath() const
+{
+    const auto arg = pathArgument();
+    if (arg.startsWith(QLatin1String("folio:"))) // páginas do próprio Folio (folio:home, folio:recent)
+        return arg;
+    if (!arg.isEmpty()) {
+        const QFileInfo fi(arg.startsWith("file://") ? QUrl(arg).toLocalFile() : Config::expand(arg));
         if (fi.isDir())
             return fi.absoluteFilePath();
         if (fi.exists())
@@ -328,11 +337,10 @@ QString FileOps::startPath() const
 
 QString FileOps::startReveal() const
 {
-    const auto args = QCoreApplication::arguments();
-    if (args.size() < 2)
+    const auto arg = pathArgument();
+    if (arg.isEmpty())
         return {};
-    const auto arg = args.at(1);
-    QFileInfo fi(arg.startsWith("file://") ? QUrl(arg).toLocalFile() : Config::expand(arg));
+    const QFileInfo fi(arg.startsWith("file://") ? QUrl(arg).toLocalFile() : Config::expand(arg));
     return fi.exists() && !fi.isDir() ? fi.absoluteFilePath() : QString();
 }
 
