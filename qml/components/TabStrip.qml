@@ -11,7 +11,10 @@ Item {
     property int splitLeft: -1
     property int splitRight: -1
 
+    property bool canReopen: false // há aba fechada para reabrir
+
     signal newTab
+    signal reopen
     signal toggleSplit
     signal selected(int index)
     signal closed(int index)
@@ -246,6 +249,12 @@ Item {
         GlassMenuItem {
             text: "Nova Aba"
             onTriggered: root.newTab()
+        }
+        GlassMenuItem {
+            text: "Reabrir Aba Fechada"
+            visible: root.canReopen
+            shortcut: Theme.keyFor("reopenTab", "Ctrl+Shift+T")
+            onTriggered: root.reopen()
         }
     }
 }

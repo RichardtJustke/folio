@@ -146,8 +146,19 @@ Window {
         selectTab(tabs.count - 1)
     }
 
+    // últimas abas fechadas, a mais recente no fim (Ctrl+Shift+T)
+    property var closedTabs: []
+    function reopenTab() {
+        const list = closedTabs.slice()
+        const path = list.pop()
+        closedTabs = list
+        if (path) newTab(path)
+    }
+
     function closeTab(i) {
         if (tabs.count <= 1) { win.close(); return }
+        const gone = tabs.get(i).path
+        if (gone && gone !== "folio:home") closedTabs = closedTabs.concat([gone]).slice(-20)
         const next = i < currentTab || (i === currentTab && i === tabs.count - 1) ? currentTab - 1 : currentTab
         let l = splitLeft, r = splitRight
         if (i === l || i === r) { l = -1; r = -1 }
@@ -496,6 +507,8 @@ Window {
             onToggleSplit: win.toggleSplit()
             onSelected: i => win.selectTab(i)
             onClosed: i => win.closeTab(i)
+            canReopen: win.closedTabs.length > 0
+            onReopen: win.reopenTab()
             onDropped: (d, i) => {
                 if (!d.hasUrls) return
                 fileOps.dropPoint = Qt.point(0, 0)
@@ -858,6 +871,7 @@ Window {
         // Janela e abas
         { id: "newTab", label: "Nova aba", group: "Janela e abas", keys: ["Ctrl+T"], when: () => true, run: () => newTab(fm ? fm.path : fileOps.startPath()) },
         { id: "closeTab", label: "Fechar aba", group: "Janela e abas", keys: ["Ctrl+W"], when: () => true, run: () => tabStrip.requestClose(currentTab) },
+        { id: "reopenTab", label: "Reabrir aba fechada", group: "Janela e abas", keys: ["Ctrl+Shift+T"], when: () => closedTabs.length > 0, run: () => reopenTab() },
         { id: "nextTab", label: "Próxima aba", group: "Janela e abas", keys: ["Ctrl+Tab"], when: () => tabs.count > 1, run: () => selectTab((currentTab + 1) % tabs.count) },
         { id: "prevTab", label: "Aba anterior", group: "Janela e abas", keys: ["Ctrl+Shift+Tab"], when: () => tabs.count > 1, run: () => selectTab((currentTab - 1 + tabs.count) % tabs.count) },
         { id: "split", label: "Dividir janela", group: "Janela e abas", keys: ["Ctrl+\\", "F6"], when: () => true, run: () => toggleSplit() },
