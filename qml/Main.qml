@@ -502,6 +502,7 @@ Window {
 
         PreviewPanel {
             id: previewPanel
+            active: win.previewShown
             ops: fileOps
             fileModel: win.fm ?? emptyModel
             anchors { right: parent.right; top: tabStrip.bottom; bottom: parent.bottom; margins: 8; topMargin: 4 }

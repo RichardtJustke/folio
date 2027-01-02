@@ -12,14 +12,18 @@ Rectangle {
 
     // reavalia ao mudar a seleção ou a listagem
     // (as comparações com >= 0 só existem para criar a dependência)
-    readonly property var selected: fileModel.selectionRevision >= 0 && fileModel.revision >= 0 ? fileModel.selectedPaths() : []
+    // escondido, não lê nada do disco
+    property bool active: true
+    // Início, Recentes, busca salva: páginas do Folio, sem propriedades de pasta
+    readonly property bool virtualPage: fileModel.path.startsWith("folio:") || fileModel.path.includes("::")
+    readonly property var selected: active && fileModel.selectionRevision >= 0 && fileModel.revision >= 0 ? fileModel.selectedPaths() : []
     readonly property var entry: {
         if (selected.length !== 1) return null
         const e = fileModel.entry(fileModel.currentIndex)
         return e && e.path === selected[0] ? e : null
     }
     readonly property var info: {
-        const p = entry ? entry.path : selected.length === 0 && !fileModel.isSearch && !fileModel.isTrash ? fileModel.path : ""
+        const p = entry ? entry.path : selected.length === 0 && !fileModel.isSearch && !fileModel.isTrash && !virtualPage && active ? fileModel.path : ""
         return p ? ops.properties(p) : null
     }
     readonly property real totalSize: {
@@ -107,6 +111,17 @@ Rectangle {
         ToolTip.visible: qbArea.containsMouse
         ToolTip.delay: 500
         ToolTip.text: tip
+    }
+
+    Text {
+        anchors.centerIn: parent
+        width: parent.width - 40
+        visible: root.active && root.info === null && root.selected.length === 0
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+        text: "Selecione um arquivo para ver a prévia"
+        color: Theme.textFaint
+        font.pixelSize: 12
     }
 
     Flickable {
