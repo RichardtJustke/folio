@@ -25,7 +25,8 @@ namespace {
 // Tema de ícones: config.json > tema da plataforma (qt6ct) > gsettings > Adwaita
 // Testes sem tocar na sessão do usuário: QT_QPA_PLATFORM=offscreen FOLIO_SNAPSHOT=/tmp/x.png
 // FOLIO_KEYS="F3,Right,Ctrl+L,/,u,s" — envia as teclas à janela, salva a captura e sai.
-// "swipe-right"/"swipe-left" simulam dois dedos deslizando no touchpad.
+// "swipe-right"/"swipe-left" simulam dois dedos deslizando no touchpad; "click:x:y", "rclick:x:y" e
+// "hover:x:y", o mouse; "wait" só espera (cada passo leva 250 ms).
 void sendSwipe(QQuickWindow *win, bool right)
 {
     const QPointF pos(win->width() / 2.0, win->height() / 2.0);
@@ -38,6 +39,21 @@ void sendSwipe(QQuickWindow *win, bool right)
     for (int i = 0; i < 10; ++i)
         send(Qt::ScrollUpdate, right ? -20 : 20); // pixelDelta segue o conteúdo, ao contrário dos dedos
     send(Qt::ScrollEnd, 0);
+}
+
+void sendMouse(QQuickWindow *win, const QString &what)
+{
+    const QPointF pos(what.section(':', 1, 1).toDouble(), what.section(':', 2, 2).toDouble());
+    const auto button = what.startsWith("rclick") ? Qt::RightButton : Qt::LeftButton;
+    const auto send = [&](QEvent::Type type, Qt::MouseButton b, Qt::MouseButtons held) {
+        QMouseEvent e(type, pos, win->mapToGlobal(pos), b, held, Qt::NoModifier);
+        QGuiApplication::sendEvent(win, &e);
+    };
+    send(QEvent::MouseMove, Qt::NoButton, Qt::NoButton);
+    if (what.startsWith("hover"))
+        return;
+    send(QEvent::MouseButtonPress, button, button);
+    send(QEvent::MouseButtonRelease, button, Qt::NoButton);
 }
 
 void runSnapshot(QQmlApplicationEngine &engine)
@@ -53,6 +69,10 @@ void runSnapshot(QQmlApplicationEngine &engine)
         QTimer::singleShot(1500 + i * 250, win, [win, key = keys.at(i)] {
             if (key.startsWith("swipe-"))
                 return sendSwipe(win, key == "swipe-right");
+            if (key.contains(':'))
+                return sendMouse(win, key);
+            if (key == "wait")
+                return;
             const auto combo = QKeySequence(QString(key).replace("comma", ","))[0];
             const auto text = combo.keyboardModifiers() & ~Qt::ShiftModifier ? QString()
                             : key.size() == 1 ? key : key.compare("space", Qt::CaseInsensitive) == 0 ? QStringLiteral(" ") : QString();
