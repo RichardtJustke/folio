@@ -179,6 +179,7 @@ int main(int argc, char *argv[])
 
     setupIconTheme();
     Thumbnailer::init();
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, [] { Thumbnailer::shutdown(); });
 
     // Janela única: se já há um Folio aberto, ele abre a pasta numa aba nova e este processo sai.
     // (--new-window = Ctrl+N; --dbus-service = ativação pelo D-Bus)

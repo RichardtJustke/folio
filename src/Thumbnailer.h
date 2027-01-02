@@ -15,6 +15,7 @@ bool isReadableImage(const QString &mime);
 QImage load(const QString &path); // cache ou gera (bloqueante)
 QString encodeId(const QString &path);
 QString decodeId(const QString &id);
+void shutdown(); // ao sair: descarta a fila e espera as miniaturas em andamento
 }
 
 // image://thumb/<id base64url>/<mtime>
@@ -23,7 +24,4 @@ class ThumbnailProvider : public QQuickAsyncImageProvider
 public:
     ThumbnailProvider();
     QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;
-
-private:
-    QThreadPool m_pool;
 };

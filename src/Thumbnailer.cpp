@@ -15,6 +15,8 @@
 #include <QThread>
 #include <QUrl>
 
+#include <atomic>
+
 namespace {
 
 constexpr int kSize = 256; // "large"
@@ -23,6 +25,13 @@ QSet<QString> g_imageMimes;
 QHash<QString, QString> g_thumbnailers; // mime -> Exec
 QSet<QString> g_failed;
 QMutex g_failedMutex;
+std::atomic_bool g_quitting = false;
+
+QThreadPool &pool()
+{
+    static QThreadPool p;
+    return p;
+}
 
 QString cacheDir()
 {
@@ -87,7 +96,10 @@ QImage runThumbnailer(const QString &exec, const QString &path, const QString &u
         return {};
     QProcess p;
     p.start(args.takeFirst(), args);
-    if (!p.waitForFinished(10000)) {
+    bool done = false;
+    for (int waited = 0; !done && waited < 10000 && !g_quitting; waited += 100)
+        done = p.waitForFinished(100) || p.state() == QProcess::NotRunning;
+    if (!done) {
         p.kill();
         p.waitForFinished(500);
         return {};
@@ -122,7 +134,8 @@ public:
 
     void run() override
     {
-        m_image = Thumbnailer::load(m_path);
+        if (!g_quitting)
+            m_image = Thumbnailer::load(m_path);
         if (!m_image.isNull() && m_size.isValid() && (m_image.width() > m_size.width() || m_image.height() > m_size.height()))
             m_image = m_image.scaled(m_size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         emit finished();
@@ -202,6 +215,13 @@ QImage load(const QString &path)
     return img;
 }
 
+// O Qt desmonta os gravadores de imagem ao sair: uma miniatura sendo salva nessa hora derruba o processo.
+void shutdown()
+{
+    g_quitting = true;
+    pool().waitForDone();
+}
+
 QString encodeId(const QString &path)
 {
     return QString::fromLatin1(path.toUtf8().toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
@@ -216,13 +236,13 @@ QString decodeId(const QString &id)
 
 ThumbnailProvider::ThumbnailProvider()
 {
-    m_pool.setMaxThreadCount(qMax(2, QThread::idealThreadCount() / 2));
+    pool().setMaxThreadCount(qMax(2, QThread::idealThreadCount() / 2));
 }
 
 QQuickImageResponse *ThumbnailProvider::requestImageResponse(const QString &id, const QSize &requestedSize)
 {
     const auto path = Thumbnailer::decodeId(id.section('/', 0, 0));
     auto *resp = new ThumbResponse(path, requestedSize);
-    m_pool.start(resp);
+    pool().start(resp);
     return resp;
 }
