@@ -135,7 +135,8 @@ Item {
             FileModel {
                 id: ownModel
                 columns: 1
-                groupByDate: false
+                temporaryView: true
+                Component.onCompleted: groupByDate = false // depois de temporaryView: não pode ir para a configuração
                 path: column.index > 0 ? column.path : ""
             }
 

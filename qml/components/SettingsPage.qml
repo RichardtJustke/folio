@@ -801,6 +801,13 @@ Rectangle {
             }
             Line {
                 page: "behavior"
+                label: "Lembrar a vista de cada pasta"
+                hint: "Ícones, lista ou colunas, ordenação e agrupamento ficam como você deixou em cada pasta"
+                keywords: "visualização por pasta modo ordenação lembrar"
+                Toggle { on: Settings.folderViews; onToggled: v => Settings.folderViews = v }
+            }
+            Line {
+                page: "behavior"
                 label: "Perguntar antes de mover ao arrastar"
                 hint: "Soltar arquivos numa pasta pede confirmação antes de mover ou copiar"
                 keywords: "arrastar soltar mover confirmação permissão"

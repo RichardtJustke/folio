@@ -682,6 +682,11 @@ Item {
             tick: root.fileModel.showExtensions
             onTriggered: root.fileModel.showExtensions = !root.fileModel.showExtensions
         }
+        GlassMenuItem {
+            text: "Usar Esta Vista em Todas as Pastas"
+            visible: Settings.folderViews
+            onTriggered: root.fileModel.useViewEverywhere()
+        }
         GlassMenuItem { text: "Barra de Status"; tick: Settings.statusBar; onTriggered: Settings.statusBar = !Settings.statusBar }
     }
 

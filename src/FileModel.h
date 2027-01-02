@@ -26,6 +26,9 @@ class FileModel : public QObject
     Q_PROPERTY(QString sortKey READ sortKey NOTIFY sortChanged)
     Q_PROPERTY(bool sortDescending READ sortDescending NOTIFY sortChanged)
     Q_PROPERTY(QString viewMode READ viewMode WRITE setViewMode NOTIFY viewModeChanged)
+    // lembra vista, ordenação e agrupamento de cada pasta (views.json); desligado, valem para todas
+    Q_PROPERTY(bool folderViews MEMBER m_folderViews NOTIFY folderViewsChanged)
+    Q_PROPERTY(bool temporaryView MEMBER m_temporaryView NOTIFY folderViewsChanged) // não grava preferência nenhuma
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchChanged)
     Q_PROPERTY(bool searchRecursive READ searchRecursive WRITE setSearchRecursive NOTIFY searchChanged)
     Q_PROPERTY(bool isSearch READ isSearch NOTIFY searchChanged)
@@ -102,6 +105,7 @@ public:
     Q_INVOKABLE void moveCurrent(int delta, int modifiers = 0);
     Q_INVOKABLE void moveRow(int direction, int modifiers = 0);
     Q_INVOKABLE void sortBy(const QString &key);
+    Q_INVOKABLE void useViewEverywhere(); // a vista atual vira o padrão e as pastas deixam de ter a própria
     Q_INVOKABLE void beginRubberBand(bool additive);
     Q_INVOKABLE void updateRubberBand(qreal x1, qreal y1, qreal x2, qreal y2,
                                       qreal headerHeight, qreal rowHeight, qreal cellWidth);
@@ -117,6 +121,7 @@ signals:
     void groupByDateChanged();
     void sortChanged();
     void viewModeChanged();
+    void folderViewsChanged();
     void searchChanged();
     void columnsChanged();
     void entriesChanged();
@@ -131,7 +136,10 @@ private:
     void refilter(); // filtra + ordena m_all em m_entries, preservando seleção/atual
     void rebuildRows();
     void bumpSelection();
-    static void persist(const QString &key, const QJsonValue &value);
+    void persist(const QString &key, const QJsonValue &value) const;
+    bool hasFolderView() const;
+    void saveView() const;
+    void applyView(); // põe em uso a vista lembrada da pasta atual
 
     QString m_path;
     QString m_error;
@@ -164,6 +172,9 @@ private:
     bool m_showExtensions = true;
     bool m_groupByDate = true;
     bool m_sortDesc = false;
+    bool m_folderViews = false;
+    bool m_temporaryView = false;
+    bool m_viewPending = false; // pasta nova: a vista dela entra junto com os itens
     bool m_recursive = false;
     bool m_loading = false;
     bool m_dirsOnly = false;

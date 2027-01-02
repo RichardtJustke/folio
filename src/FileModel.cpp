@@ -21,6 +21,10 @@
 #include "FileOps.h"
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QFile>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QSaveFile>
 #include <QtConcurrent>
 
 namespace {
@@ -535,8 +539,86 @@ FileModel::~FileModel()
     *m_cancel = true;
 }
 
-void FileModel::persist(const QString &key, const QJsonValue &value)
+// vista de cada pasta: {"/caminho": {"view", "sort", "desc", "group", "at"}}
+static QString viewsFile()
 {
+    return QFileInfo(Config::path()).absolutePath() + "/views.json";
+}
+
+static QJsonObject loadViews()
+{
+    QFile f(viewsFile());
+    return f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+}
+
+bool FileModel::hasFolderView() const
+{
+    return m_folderViews && !m_temporaryView && !m_path.isEmpty() && !m_path.startsWith(QLatin1String("folio:"));
+}
+
+void FileModel::saveView() const
+{
+    if (!hasFolderView()) {
+        persist("viewMode", m_viewMode);
+        persist("sortKey", m_sortKey);
+        persist("sortDescending", m_sortDesc);
+        persist("groupByDate", m_groupByDate);
+        return;
+    }
+    auto views = loadViews();
+    views.insert(m_path, QJsonObject{{"view", m_viewMode}, {"sort", m_sortKey}, {"desc", m_sortDesc},
+                                     {"group", m_groupByDate}, {"at", QDateTime::currentSecsSinceEpoch()}});
+    while (views.size() > 1000) { // a mexida há mais tempo sai
+        auto oldest = views.begin();
+        for (auto it = views.begin(); it != views.end(); ++it)
+            if (it->toObject().value("at").toInteger() < oldest->toObject().value("at").toInteger())
+                oldest = it;
+        views.erase(oldest);
+    }
+    QSaveFile f(viewsFile());
+    if (f.open(QIODevice::WriteOnly)) {
+        f.write(QJsonDocument(views).toJson(QJsonDocument::Compact));
+        f.commit();
+    }
+}
+
+void FileModel::applyView()
+{
+    const auto own = loadViews().value(m_path).toObject();
+    const auto cfg = Config::load();
+    const auto view = own.value("view").toString(cfg.value("viewMode").toString("grid"));
+    const auto sort = own.value("sort").toString(cfg.value("sortKey").toString("name"));
+    const bool desc = own.value("desc").toBool(cfg.value("sortDescending").toBool(false));
+    const bool group = own.value("group").toBool(cfg.value("groupByDate").toBool(true));
+    if (group != m_groupByDate) {
+        m_groupByDate = group;
+        emit groupByDateChanged();
+    }
+    if (sort != m_sortKey || desc != m_sortDesc) {
+        m_sortKey = sort;
+        m_sortDesc = desc;
+        emit sortChanged();
+    }
+    if (view != m_viewMode) {
+        m_rows.rebuild({}, m_columns, m_groupByDate); // não monta os itens da pasta anterior na vista nova
+        m_viewMode = view;
+        emit viewModeChanged();
+    }
+}
+
+void FileModel::useViewEverywhere()
+{
+    persist("viewMode", m_viewMode);
+    persist("sortKey", m_sortKey);
+    persist("sortDescending", m_sortDesc);
+    persist("groupByDate", m_groupByDate);
+    QFile::remove(viewsFile());
+}
+
+void FileModel::persist(const QString &key, const QJsonValue &value) const
+{
+    if (m_temporaryView)
+        return;
     auto cfg = Config::load();
     cfg.insert(key, value);
     Config::save(cfg);
@@ -550,6 +632,7 @@ void FileModel::setPath(const QString &path)
     if (!m_watcher.directories().isEmpty())
         m_watcher.removePaths(m_watcher.directories());
     m_path = clean;
+    m_viewPending = hasFolderView();
     // caminhos virtuais (Recentes, Smart folders, arquivos compactados) não têm watcher
     if (!m_path.startsWith("folio:") && !m_path.contains("::"))
         m_watcher.addPath(m_path);
@@ -617,7 +700,7 @@ void FileModel::setGroupByDate(bool v)
     if (v == m_groupByDate)
         return;
     m_groupByDate = v;
-    persist("groupByDate", v);
+    saveView();
     emit groupByDateChanged();
     refilter();
 }
@@ -630,8 +713,7 @@ void FileModel::sortBy(const QString &key)
         m_sortKey = key;
         m_sortDesc = key == "modified" || key == "size"; // mais recentes/maiores primeiro
     }
-    persist("sortKey", m_sortKey);
-    persist("sortDescending", m_sortDesc);
+    saveView();
     emit sortChanged();
     refilter();
 }
@@ -641,7 +723,7 @@ void FileModel::setViewMode(const QString &m)
     if (m == m_viewMode)
         return;
     m_viewMode = m;
-    persist("viewMode", m);
+    saveView();
     emit viewModeChanged();
 }
 
@@ -760,6 +842,10 @@ void FileModel::applyEntries(QList<FileEntry> entries, const QString &error, qui
 
     m_all = std::move(entries);
     m_error = error;
+    if (m_viewPending) {
+        m_viewPending = false;
+        applyView();
+    }
     refilter();
 }
 

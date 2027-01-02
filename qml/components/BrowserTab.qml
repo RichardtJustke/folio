@@ -76,6 +76,7 @@ Item {
     FileModel {
         id: fm
         columns: grid.columns
+        folderViews: Settings.folderViews
         onPathChanged: root.titleUpdated(root.index, title)
     }
 
