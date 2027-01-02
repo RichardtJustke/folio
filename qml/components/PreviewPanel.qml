@@ -138,13 +138,14 @@ Rectangle {
 
             Item { // prévia
                 width: parent.width
-                height: Math.round(width * 0.66)
+                height: Math.round(width * (root.textual ? 1.1 : 0.66))
                 Loader {
                     anchors.fill: parent
                     sourceComponent: {
                         if (root.selected.length > 1) return manyComp
                         if (!root.entry) return root.info ? folderComp : null
                         if (root.entry.isDir) return folderComp
+                        if (root.textual) return textComp
                         switch (root.entry.preview) {
                         case "image": return imageComp
                         case "text": return textComp
@@ -277,22 +278,27 @@ Rectangle {
             smooth: true
         }
     }
+    PreviewDoc {
+        id: reader
+        path: root.entry && !root.entry.isDir ? root.entry.path : ""
+        kind: root.textual ? root.kind : ""
+    }
+    readonly property string kind: entry && !entry.isDir ? reader.kindOf(entry.name, entry.mime || "") : ""
+    readonly property bool textual: ["code", "markdown", "text", "office", "table"].includes(kind)
     Component {
         id: textComp
-        Rectangle {
-            radius: 10
-            color: Theme.overlay(0.05)
-            clip: true
-            Text {
+        Item {
+            TextPreview {
                 anchors.fill: parent
-                anchors.margins: 8
-                text: root.entry ? root.ops.readText(root.entry.path, 4096) : ""
-                color: Theme.textDim
-                font.family: "monospace"
-                font.pixelSize: 10
-                wrapMode: Text.NoWrap
-                elide: Text.ElideRight
-                clip: true
+                visible: reader.format !== ""
+                doc: reader
+                fileName: root.entry ? root.entry.name : ""
+                fontSize: 10
+            }
+            Loader {
+                anchors.fill: parent
+                active: !reader.loading && reader.format === ""
+                sourceComponent: root.entry && root.entry.thumb ? thumbComp : iconComp
             }
         }
     }

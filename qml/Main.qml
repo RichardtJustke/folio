@@ -715,6 +715,11 @@ Window {
         id: quickLook
         ops: fileOps
         entry: { if (!win.fm) return ({}); win.fm.revision; return win.fm.entry(win.fm.currentIndex) }
+        position: win.fm && win.fm.selectionRevision >= 0 ? win.fm.currentIndex + 1 : 0
+        total: win.fm ? win.fm.count : 0
+        arrowKeys: !!win.fm && win.fm.viewMode === "list"
+        onStep: d => win.fm.moveCurrent(d)
+        onOpenRequested: { shown = false; win.tab.activate(win.fm.entry(win.fm.currentIndex)) }
         onShownChanged: if (!shown) win.focusView()
     }
 

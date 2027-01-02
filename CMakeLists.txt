@@ -36,6 +36,7 @@ qt_add_qml_module(folio
         src/Tags.h src/Tags.cpp
         src/QuickFind.h src/QuickFind.cpp
         src/FileIndex.h src/FileIndex.cpp
+        src/Preview.h src/Preview.cpp
         src/Settings.h src/Settings.cpp
         src/SwipeGesture.h src/SwipeGesture.cpp
         src/Hasher.h src/Hasher.cpp
@@ -80,6 +81,8 @@ qt_add_qml_module(folio
         qml/components/SearchField.qml
         qml/components/QuickLook.qml
         qml/components/PreviewPanel.qml
+        qml/components/PdfPreview.qml
+        qml/components/TextPreview.qml
         qml/components/HomePage.qml
         qml/components/DragGhost.qml
         qml/components/CommandPalette.qml
@@ -153,5 +156,9 @@ if(FOLIO_TESTS)
     target_include_directories(fileindex_test PRIVATE src)
     target_link_libraries(fileindex_test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME fileindex COMMAND fileindex_test)
-    set_tests_properties(fileops fileindex PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_executable(preview_test tests/preview_test.cpp src/Preview.cpp src/Preview.h)
+    target_include_directories(preview_test PRIVATE src)
+    target_link_libraries(preview_test PRIVATE Qt6::Quick Qt6::Concurrent Qt6::Test)
+    add_test(NAME preview COMMAND preview_test)
+    set_tests_properties(fileops fileindex preview PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

@@ -3,7 +3,8 @@ import QtQuick.Controls
 import QtMultimedia
 import Folio
 
-// Visualização rápida (Espaço): imagem, texto, miniatura ou ícone + metadados.
+// Visualização rápida (Espaço): imagem, vídeo, áudio, código, Markdown, PDF, documentos, planilhas, fontes,
+// conteúdo de pastas e compactados; o resto mostra miniatura ou ícone.
 // Não rouba o foco: as setas continuam navegando na vista e o preview acompanha.
 Item {
     id: root
@@ -18,9 +19,37 @@ Item {
     readonly property bool isMedia: hasEntry && !entry.isDir && !!entry.mime
                                     && (entry.mime.startsWith("video/") || entry.mime.startsWith("audio/"))
 
+    property int position: 0 // "3 de 42"
+    property int total: 0
+    property bool full: false // tela cheia (F)
+    property int textSize: 13
+    property bool arrowKeys: false // a lista não usa ←/→: aqui elas trocam de arquivo (a grade já anda com elas)
+    signal step(int delta)
+    signal openRequested
+    onShownChanged: if (!shown) full = false
+
+    readonly property string kind: !hasEntry || entry.isDir ? "" : reader.kindOf(entry.name, entry.mime || "")
+    PreviewDoc {
+        id: reader
+        path: root.shown && root.hasEntry ? root.entry.path : ""
+        kind: root.kind
+    }
+
     // zoom da imagem (Ctrl+roda/Ctrl+= no Main, roda e pinça aqui dentro)
-    function zoomBy(f) { if (content.item && content.item.zoomAt) content.item.zoomAt(f, content.width / 2, content.height / 2) }
-    function resetZoom() { if (content.item && content.item.reset) content.item.reset() }
+    function zoomBy(f) {
+        const it = content.item
+        if (it && it.zoomAt) it.zoomAt(f, content.width / 2, content.height / 2)
+        else if (it && it.zoomBy) it.zoomBy(f)
+        else textSize = Math.max(9, Math.min(32, textSize + (f > 1 ? 1 : -1)))
+    }
+    function resetZoom() {
+        if (content.item && content.item.reset) content.item.reset()
+        textSize = 13
+    }
+
+    Shortcut { sequence: "Left"; enabled: root.shown && root.arrowKeys; onActivated: root.step(-1) }
+    Shortcut { sequence: "Right"; enabled: root.shown && root.arrowKeys; onActivated: root.step(1) }
+    Shortcut { sequence: "F"; enabled: root.shown; onActivated: root.full = !root.full }
 
     Shortcut { sequences: ["+", "="]; enabled: root.shown; onActivated: root.zoomBy(1.25) }
     Shortcut { sequence: "-"; enabled: root.shown; onActivated: root.zoomBy(0.8) }
@@ -44,10 +73,10 @@ Item {
         anchors.verticalCenterOffset: root.shown ? 0 : root.originY
         Behavior on anchors.horizontalCenterOffset { NumberAnimation { duration: Theme.dur(260); easing.type: Easing.OutCubic } }
         Behavior on anchors.verticalCenterOffset { NumberAnimation { duration: Theme.dur(260); easing.type: Easing.OutCubic } }
-        width: Math.min(parent.width * 0.75, 960)
-        height: Math.min(parent.height * 0.82, 720)
-        radius: 14
-        color: Theme.menuBg
+        width: root.full ? parent.width : Math.min(parent.width * 0.86, 1180)
+        height: root.full ? parent.height : Math.min(parent.height * 0.88, 900)
+        radius: root.full ? 0 : 14
+        color: Theme.tint(Theme.menuBg, 0.985) // quase sólido: o que está atrás não atrapalha a leitura
         border.width: 1
         border.color: Theme.borderStrong
         scale: root.shown ? 1 : (root.originX === 0 && root.originY === 0 ? 0.96 : 0.25)
@@ -57,13 +86,45 @@ Item {
 
         Text {
             id: titleText
-            anchors { left: parent.left; right: closeBtn.left; top: parent.top; margins: 14 }
+            anchors { left: navRow.right; right: openBtn.left; top: parent.top; margins: 14 }
             text: root.hasEntry ? root.entry.name : ""
             color: Theme.text
             font.pixelSize: 14
             font.weight: Font.Bold
             elide: Text.ElideMiddle
             horizontalAlignment: Text.AlignHCenter
+        }
+
+        component NavButton: Rectangle {
+            property string icon
+            signal clicked
+            width: 24; height: 24; radius: 12
+            opacity: enabled ? 1 : 0.35
+            color: navArea.containsMouse ? Theme.hover : "transparent"
+            Image { anchors.centerIn: parent; width: 14; height: 14; sourceSize: Qt.size(28, 28); source: Theme.icon(parent.icon, Theme.textDim) }
+            MouseArea { id: navArea; anchors.fill: parent; hoverEnabled: true; onClicked: parent.clicked() }
+        }
+        Row { // anterior, próximo e posição
+            id: navRow
+            anchors { left: parent.left; top: parent.top; margins: 10 }
+            spacing: 2
+            NavButton { icon: "go-previous-symbolic"; enabled: root.position > 1; onClicked: root.step(-1) }
+            NavButton { icon: "go-next-symbolic"; enabled: root.position < root.total; onClicked: root.step(1) }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                leftPadding: 4
+                text: root.position > 0 ? root.position + " de " + root.total : ""
+                color: Theme.textFaint
+                font.pixelSize: 12
+            }
+        }
+        Rectangle {
+            id: openBtn
+            anchors { right: closeBtn.left; rightMargin: 8; verticalCenter: closeBtn.verticalCenter }
+            width: openText.implicitWidth + 20; height: 24; radius: 12
+            color: openArea.containsMouse ? Theme.buttonHover : Theme.buttonBg
+            Text { id: openText; anchors.centerIn: parent; text: "Abrir"; color: Theme.text; font.pixelSize: 12 }
+            MouseArea { id: openArea; anchors.fill: parent; hoverEnabled: true; onClicked: root.openRequested() }
         }
 
         Rectangle {
@@ -86,12 +147,15 @@ Item {
             active: root.hasEntry && root.visible
             sourceComponent: {
                 if (!root.hasEntry) return null
-                if (root.entry.isDir) return iconComp
+                if (root.entry.isDir || root.entry.isArchive) return listingComp
                 // vídeo e áudio tocam de verdade, mesmo tendo miniatura
                 if (root.isMedia) return mediaComp
+                if (root.kind === "pdf") return pdfComp
+                if (root.kind === "font") return fontComp
+                if (["code", "markdown", "text", "office", "table"].includes(root.kind)) return docComp
                 switch (root.entry.preview) {
                 case "image": return root.entry.mime === "image/gif" ? gifComp : imageComp
-                case "text": return textComp
+                case "text": return docComp
                 case "thumb": return thumbComp
                 default: return iconComp
                 }
@@ -106,9 +170,10 @@ Item {
             font.pixelSize: 12
             elide: Text.ElideMiddle
             text: !root.hasEntry ? ""
-                : [root.entry.typeName,
+                : [content.item && content.item.info ? content.item.info : reader.info, root.entry.typeName,
                    root.entry.isDir ? Theme.itemsLabel(root.entry.itemCount) : Theme.sizeLabel(root.entry.size),
-                   "Modificado: " + Theme.dateLabel(root.entry.modified)].join("  ·  ")
+                   Theme.dateLabel(root.entry.modified),
+                   "← → navegar", "F tela cheia", "Espaço fecha"].filter(t => t).join("  ·  ")
         }
     }
 
@@ -240,19 +305,132 @@ Item {
         }
     }
     Component {
-        id: textComp
-        ScrollView {
-            clip: true
-            TextArea {
-                readOnly: true
-                text: root.ops.readText(root.entry.path)
-                color: Theme.text
-                font.family: "monospace"
-                font.pixelSize: 12
-                wrapMode: TextEdit.NoWrap
-                selectByMouse: true
-                selectionColor: Theme.accent
-                background: Rectangle { radius: 8; color: Qt.rgba(0, 0, 0, 0.25) }
+        id: docComp
+        Item {
+            TextPreview {
+                anchors.fill: parent
+                visible: reader.format !== ""
+                doc: reader
+                fileName: root.entry.name
+                fontSize: root.textSize
+            }
+            Loader { // não deu para ler (arquivo estragado, documento vazio): miniatura ou ícone
+                anchors.fill: parent
+                active: !reader.loading && reader.format === ""
+                sourceComponent: root.entry.thumb ? thumbComp : iconComp
+            }
+        }
+    }
+    Component {
+        id: pdfComp
+        Item {
+            id: pdf
+            readonly property string info: view.item ? view.item.info : ""
+            function zoomBy(f) { if (view.item) view.item.zoomBy(f) }
+            function reset() { if (view.item) view.item.reset() }
+            Loader {
+                id: view
+                anchors.fill: parent
+                source: "PdfPreview.qml"
+                onLoaded: item.source = Qt.binding(() => root.ops.fileUrl(root.entry.path))
+            }
+            Loader {
+                anchors.fill: parent
+                active: view.status === Loader.Error || (view.item !== null && view.item.failed)
+                sourceComponent: root.entry.thumb ? thumbComp : iconComp
+            }
+        }
+    }
+    Component {
+        id: fontComp
+        Item {
+            FontLoader { id: font; source: root.ops.fileUrl(root.entry.path) }
+            Column {
+                anchors.centerIn: parent
+                width: parent.width - 60
+                spacing: 18
+                Text { text: font.name; color: Theme.textDim; font.pixelSize: 13 }
+                Repeater {
+                    model: [[56, "Aa Bb Cc 123"], [28, "A raposa veloz pula sobre o cão"], [20, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
+                            [20, "abcdefghijklmnopqrstuvwxyz áãâçéêíóõú"], [20, "0123456789 !?@#$%&*()[]{}"]]
+                    Text {
+                        required property var modelData
+                        width: parent.width
+                        text: modelData[1]
+                        color: Theme.text
+                        font.family: font.name
+                        font.pixelSize: modelData[0]
+                        elide: Text.ElideRight
+                    }
+                }
+            }
+        }
+    }
+    Component { // o que há dentro da pasta ou do arquivo compactado
+        id: listingComp
+        Item {
+            id: listing
+            readonly property string info: root.entry.isDir || inner.loading || inner.error ? "" : Theme.itemsLabel(inner.count)
+            FileModel {
+                id: inner
+                columns: 1
+                temporaryView: true
+                Component.onCompleted: groupByDate = false
+                path: root.entry.path + (root.entry.isDir ? "" : "::")
+            }
+            ListView {
+                anchors.fill: parent
+                clip: true
+                model: inner.rows
+                reuseItems: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                delegate: Item {
+                    id: line
+                    required property var items
+                    required property int index
+                    readonly property var file: items[0] ?? ({})
+                    width: ListView.view.width
+                    height: 30
+                    Rectangle { anchors.fill: parent; radius: 6; color: line.index % 2 ? "transparent" : Theme.overlay(0.03) }
+                    Image {
+                        id: lineIcon
+                        x: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 18; height: 18
+                        sourceSize: Qt.size(36, 36)
+                        asynchronous: true
+                        source: !line.file.name ? "" : line.file.isDir ? Theme.icon("folder-symbolic", Theme.accent)
+                              : Settings.fileIcons === "system" ? Theme.icon(line.file.icon) + "&pack=0" : Theme.fileIcon(line.file.icon, line.file.name)
+                    }
+                    Text {
+                        anchors { left: lineIcon.right; leftMargin: 10; right: lineSize.left; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                        text: line.file.name ?? ""
+                        textFormat: Text.PlainText
+                        color: Theme.text
+                        font.pixelSize: 13
+                        elide: Text.ElideMiddle
+                    }
+                    Text {
+                        id: lineSize
+                        anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+                        text: line.file.isDir ? Theme.itemsLabel(line.file.itemCount) : line.file.size > 0 ? Theme.sizeLabel(line.file.size) : ""
+                        color: Theme.textFaint
+                        font.pixelSize: 12
+                    }
+                }
+            }
+            Loader { // vazia ou ilegível
+                anchors.fill: parent
+                active: !inner.loading && inner.count === 0
+                sourceComponent: iconComp
+            }
+            Text {
+                anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 20 }
+                visible: !inner.loading && inner.count === 0
+                text: inner.error || (root.entry.isDir ? "Pasta vazia" : "")
+                color: Theme.textFaint
+                font.pixelSize: 13
             }
         }
     }
