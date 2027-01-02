@@ -72,6 +72,15 @@ jobs:
           sha256sum Folio-x86_64.AppImage > SHA256SUMS
           cp assets/folio.svg folio.svg
 
+      - name: Guardar o AppImage # se a publicação falhar (token vencido), dá para publicar este mesmo arquivo à mão
+        uses: actions/upload-artifact@v4
+        with:
+          name: Folio-AppImage
+          path: |
+            Folio-x86_64.AppImage
+            SHA256SUMS
+          if-no-files-found: error
+
       - name: Publicar em folio-releases
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
