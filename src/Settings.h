@@ -25,6 +25,7 @@ class Settings : public QObject
     Q_PROPERTY(bool statusBar READ statusBar WRITE setStatusBar NOTIFY changed)
     Q_PROPERTY(bool folderViews READ folderViews WRITE setFolderViews NOTIFY changed)
     Q_PROPERTY(bool shelfOpen READ shelfOpen WRITE setShelfOpen NOTIFY changed)
+    Q_PROPERTY(int workspace READ workspace WRITE setWorkspace NOTIFY changed)
     Q_PROPERTY(bool confirmTrash READ confirmTrash WRITE setConfirmTrash NOTIFY changed)
     Q_PROPERTY(bool showPreviewsInList READ showPreviewsInList WRITE setShowPreviewsInList NOTIFY changed)
     Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY changed)
@@ -50,6 +51,8 @@ class Settings : public QObject
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
     Q_PROPERTY(QVariantMap windowGeometry READ windowGeometry WRITE setWindowGeometry NOTIFY changed)
     Q_PROPERTY(QVariantList savedTabs READ savedTabs WRITE setSavedTabs NOTIFY changed)
+    // espaços de trabalho: [{ name, tabs: [{path, title, active}], splitLeft, splitRight }]; workspace = o aberto (-1 = nenhum)
+    Q_PROPERTY(QVariantList workspaces READ workspaces WRITE setWorkspaces NOTIFY changed)
     // atalhos trocados pelo usuário: { idDaAção: ["Ctrl+K", …] } (lista vazia = sem atalho)
     Q_PROPERTY(QVariantMap shortcuts READ shortcuts NOTIFY changed)
 
@@ -73,6 +76,8 @@ public:
     void setFolderViews(bool v);
     bool shelfOpen() const { return m_shelfOpen; }
     void setShelfOpen(bool v);
+    int workspace() const { return m_workspace; }
+    void setWorkspace(int v);
     bool confirmTrash() const { return m_confirmTrash; }
     bool showPreviewsInList() const { return m_listPreviews; }
     QString terminal() const { return m_terminal; }
@@ -99,6 +104,8 @@ public:
     QVariantMap windowGeometry() const { return m_windowGeometry; }
     void setWindowGeometry(const QVariantMap &v);
     QVariantList savedTabs() const { return m_savedTabs; }
+    QVariantList workspaces() const { return m_workspaces; }
+    void setWorkspaces(const QVariantList &v);
     QVariantMap shortcuts() const { return m_shortcuts; }
     QStringList toolbar() const { return m_toolbar; }
     void setToolbar(const QStringList &v);
@@ -164,6 +171,7 @@ private:
     bool m_statusBar = true;
     bool m_folderViews = true;
     bool m_shelfOpen = false;
+    int m_workspace = -1;
     bool m_confirmTrash = true;
     bool m_listPreviews = true;
     QString m_terminal;
@@ -183,6 +191,7 @@ private:
     qreal m_animSpeed = 1.0;
     QVariantMap m_windowGeometry;
     QVariantList m_savedTabs;
+    QVariantList m_workspaces;
     QVariantMap m_shortcuts;
     static QStringList defaultToolbar() { return {"view", "sort", "hidden", "newFolder", "preview"}; }
     QStringList m_toolbar = defaultToolbar();

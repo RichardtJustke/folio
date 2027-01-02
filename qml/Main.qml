@@ -28,30 +28,130 @@ Window {
         }
         // sem caminho na linha de comando, reabre as abas da última sessão
         const explicitPath = Qt.application.arguments.slice(1).some(a => !a.startsWith("--"))
-        const savedTabs = Settings.savedTabs
-        let active = 0
-        if (!explicitPath && Settings.restoreSession && savedTabs) {
-            for (const t of savedTabs) {
-                if (!t.path) continue
-                if (t.active) active = tabs.count
-                tabs.append({ startPath: t.path, path: t.path, revealPath: "", title: t.title || "", fromSplit: false })
-            }
+        // janela aberta para uma pasta específica (ou pelo D-Bus) fica solta: não mexe nas abas de nenhum espaço
+        const loose = explicitPath || Qt.application.arguments.includes("--dbus-service")
+        const ws = loose ? undefined : Settings.workspaces[Settings.workspace]
+        if (ws) {
+            workspace = Settings.workspace
+            loadTabs(ws)
+        } else if (!explicitPath && Settings.restoreSession) {
+            loadTabs({ tabs: Settings.savedTabs })
         }
-        if (tabs.count > 0) selectTab(active)
-        else newTab(fileOps.startPath(), fileOps.startReveal())
+        if (tabs.count === 0) newTab(fileOps.startPath(), fileOps.startReveal())
         if (Qt.application.arguments.includes("--settings")) settingsOpen = true
     }
     Component.onDestruction: {
         // salva geometria
         Settings.windowGeometry = { x: x, y: y, w: width, h: height, max: maximized }
         // salva abas
-        const tabState = []
+        Settings.savedTabs = tabState()
+        saveWorkspace()
+    }
+
+    // ── espaços de trabalho: conjuntos de abas trocados com um clique ──
+    property int workspace: -1 // o desta janela (-1 = janela solta ou nenhum espaço criado)
+
+    function tabState() {
+        const out = []
         for (let i = 0; i < tabs.count; i++) {
             const t = tabs.get(i)
             // a pasta onde a aba está agora, não a que ela abriu
-            tabState.push({ path: t.path || t.startPath, reveal: t.revealPath || "", title: t.title || "", active: i === currentTab })
+            out.push({ path: t.path || t.startPath, reveal: t.revealPath || "", title: t.title || "", active: i === currentTab })
         }
-        Settings.savedTabs = tabState
+        return out
+    }
+
+    // troca todas as abas pelas do espaço; as novas entram antes de as velhas saírem (sempre há uma aba)
+    function loadTabs(ws) {
+        const old = tabs.count
+        let active = 0
+        for (const t of ws.tabs || []) {
+            if (!t.path) continue
+            if (t.active) active = tabs.count - old
+            tabs.append({ startPath: t.path, path: t.path, revealPath: "", title: t.title || "", fromSplit: false })
+        }
+        const added = tabs.count - old
+        if (added === 0) return
+        splitLeft = -1
+        splitRight = -1
+        selectTab(old + active)
+        for (let i = 0; i < old; i++) { currentTab--; tabs.remove(0) } // nesta ordem a aba atual nunca aponta para fora
+        if (ws.splitLeft >= 0 && ws.splitRight >= 0 && ws.splitLeft < added && ws.splitRight < added && ws.splitLeft !== ws.splitRight) {
+            splitLeft = ws.splitLeft
+            splitRight = ws.splitRight
+        }
+    }
+
+    // cópia de verdade: os itens lidos direto do Settings mudam junto com ele
+    function workspaceList() { return JSON.parse(JSON.stringify(Settings.workspaces)) }
+
+    function saveWorkspace() {
+        if (!Settings.workspaces[workspace]) return
+        const list = workspaceList()
+        list[workspace] = { name: list[workspace].name, tabs: tabState(), splitLeft: splitLeft, splitRight: splitRight }
+        Settings.workspaces = list
+    }
+
+    function openWorkspace(i) {
+        const ws = Settings.workspaces[i]
+        if (!ws || i === workspace) return
+        if (workspace >= 0) saveWorkspace()
+        else closedTabs = closedTabs.concat(tabState().map(t => t.path).filter(p => p !== "folio:home")).slice(-20) // abas soltas: Ctrl+Shift+T traz de volta
+        workspace = i
+        Settings.workspace = i
+        loadTabs(Settings.workspaces[i])
+    }
+
+    function newWorkspace() {
+        promptDialog.ask("Novo espaço de trabalho", "ex.: Estudos", "Criar", v => {
+            const list = workspaceList()
+            if (list.length === 0) { // o primeiro: as abas de agora também viram um espaço
+                list.push({ name: "Principal", tabs: tabState(), splitLeft: splitLeft, splitRight: splitRight })
+                workspace = 0
+            }
+            list.push({ name: v.trim(), tabs: [{ path: "folio:home", title: "Início", active: true }], splitLeft: -1, splitRight: -1 })
+            Settings.workspaces = list
+            openWorkspace(list.length - 1)
+        })
+    }
+
+    function renameWorkspace(i) {
+        promptDialog.ask("Renomear “" + Settings.workspaces[i].name + "”", "Nome novo", "Renomear", v => {
+            const list = workspaceList()
+            list[i] = Object.assign({}, list[i], { name: v.trim() })
+            Settings.workspaces = list
+        })
+    }
+
+    function removeWorkspace(i) {
+        saveWorkspace()
+        const before = workspaceList()
+        const was = workspace
+        if (before.length === 2 && was >= 0) { // sobra um só: as abas dele ficam e os espaços somem
+            if (was === i) openWorkspace(1 - i)
+            workspace = -1
+            Settings.workspaces = []
+        } else {
+            if (was === i) openWorkspace(i > 0 ? i - 1 : i + 1)
+            Settings.workspaces = workspaceList().filter((w, k) => k !== i)
+            if (workspace > i) workspace--
+        }
+        Settings.workspace = workspace
+        toast.show("Espaço “" + before[i].name + "” removido", false, "Desfazer", () => {
+            saveWorkspace()
+            const now = workspace < 0 ? -1 : workspace >= i ? workspace + 1 : workspace
+            if (Settings.workspaces.length === 0) { // eram dois
+                before[1 - i] = Object.assign({}, before[1 - i], { tabs: tabState() })
+                Settings.workspaces = before
+                workspace = was < 0 ? -1 : 1 - i
+            } else {
+                const list = workspaceList()
+                list.splice(i, 0, before[i])
+                Settings.workspaces = list
+                workspace = now
+            }
+            Settings.workspace = workspace
+        })
     }
 
     // ── layout responsivo ──
@@ -519,6 +619,12 @@ Window {
             onSelected: i => win.selectTab(i)
             onClosed: i => win.closeTab(i)
             canReopen: win.closedTabs.length > 0
+            workspaces: Settings.workspaces
+            workspace: win.workspace
+            onWorkspaceSelected: i => win.openWorkspace(i)
+            onNewWorkspace: win.newWorkspace()
+            onRenameWorkspace: i => win.renameWorkspace(i)
+            onRemoveWorkspace: i => win.removeWorkspace(i)
             onReopen: win.reopenTab()
             onDropped: (d, i) => {
                 if (!d.hasUrls) return
@@ -652,7 +758,7 @@ Window {
                     places: placesModel
                     onOpenInNewTab: path => win.newTab(path)
                     onTitleUpdated: (i, title) => {
-                        if (i >= tabs.count) return
+                        if (i < 0 || i >= tabs.count) return
                         tabs.setProperty(i, "title", title)
                         tabs.setProperty(i, "path", fileModel.path)
                     }
@@ -804,6 +910,9 @@ Window {
             for (const p of settingsPage.pages)
                 out.push({ id: "settings:" + p.id, label: "Configurações: " + p.label, group: "Configurações",
                            run: () => { settingsPage.openPage(p.id); win.settingsOpen = true } })
+            Settings.workspaces.forEach((w, i) => {
+                if (i !== win.workspace) out.push({ id: "workspace:" + i, label: "Espaço: " + w.name, group: "Janela e abas", run: () => win.openWorkspace(i) })
+            })
             for (const t of [["dark", "Escuro"], ["light", "Claro"], ["auto", "Automático"]])
                 out.push({ id: "theme:" + t[0], label: "Tema: " + t[1], group: "Aparência", run: () => Settings.theme = t[0] })
             for (const m of [["auto", "Pela largura"], ["autohide", "Some sozinha"], ["full", "Cheia"], ["compact", "Ícones"], ["hidden", "Oculta"]])
@@ -914,6 +1023,8 @@ Window {
         { id: "reopenTab", label: "Reabrir aba fechada", group: "Janela e abas", keys: ["Ctrl+Shift+T"], when: () => closedTabs.length > 0, run: () => reopenTab() },
         { id: "nextTab", label: "Próxima aba", group: "Janela e abas", keys: ["Ctrl+Tab"], when: () => tabs.count > 1, run: () => selectTab((currentTab + 1) % tabs.count) },
         { id: "prevTab", label: "Aba anterior", group: "Janela e abas", keys: ["Ctrl+Shift+Tab"], when: () => tabs.count > 1, run: () => selectTab((currentTab - 1 + tabs.count) % tabs.count) },
+        { id: "newWorkspace", label: "Novo espaço de trabalho…", group: "Janela e abas", keys: [], when: () => true, run: () => newWorkspace() },
+        { id: "nextWorkspace", label: "Próximo espaço de trabalho", group: "Janela e abas", keys: ["Ctrl+Alt+Tab"], when: () => Settings.workspaces.length > 1, run: () => openWorkspace((workspace + 1) % Settings.workspaces.length) },
         { id: "split", label: "Dividir janela", group: "Janela e abas", keys: ["Ctrl+\\", "F6"], when: () => true, run: () => toggleSplit() },
         { id: "newWindow", label: "Nova janela", group: "Janela e abas", keys: ["Ctrl+N"], when: () => true, run: () => fileOps.openNewWindow(fm ? fm.path : fileOps.startPath()) },
         { id: "settings", label: "Configurações", group: "Janela e abas", keys: ["Ctrl+,"], when: () => true, run: () => settingsOpen = !settingsOpen },

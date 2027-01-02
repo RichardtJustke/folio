@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import Folio
 
 // abas em pílula + botões de nova aba e de dividir a janela; soltar arquivos numa aba envia para a pasta dela
@@ -12,6 +13,13 @@ Item {
     property int splitRight: -1
 
     property bool canReopen: false // há aba fechada para reabrir
+
+    property var workspaces: [] // [{ name }]; sem nenhum criado, nada aparece
+    property int workspace: -1
+    signal workspaceSelected(int index)
+    signal newWorkspace
+    signal renameWorkspace(int index)
+    signal removeWorkspace(int index)
 
     signal newTab
     signal reopen
@@ -43,11 +51,73 @@ Item {
 
     readonly property int buttonsWidth: 2 * 30 + 6
     readonly property real tabWidth: Math.max(60, Math.min(200,
-        (width - 28 - buttonsWidth - tabs.count * 6) / Math.max(1, tabs.count)))
+        (width - 28 - buttonsWidth - (spaces.visible ? spaces.width + 10 : 0) - tabs.count * 6) / Math.max(1, tabs.count)))
+
+    // espaços de trabalho: o aberto mostra o nome, os outros só a inicial
+    Row {
+        id: spaces
+        visible: root.workspaces.length > 0
+        anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter }
+        spacing: 4
+        Repeater {
+            model: root.workspaces
+            delegate: Rectangle {
+                id: space
+                required property var modelData
+                required property int index
+                readonly property bool current: index === root.workspace
+                width: current ? Math.min(120, nameText.implicitWidth + 20) : 26
+                height: 26
+                radius: 13
+                color: current ? Theme.accentGlow : spaceArea.containsMouse || spaceDrop.containsDrag ? Theme.hover : Theme.overlay(0.05)
+                border.width: 1
+                border.color: current ? Theme.tint(Theme.accent, 0.6) : Theme.border
+                Text {
+                    id: nameText
+                    anchors.centerIn: parent
+                    width: space.current ? Math.min(implicitWidth, 100) : implicitWidth
+                    text: space.current ? space.modelData.name : Array.from(space.modelData.name)[0].toUpperCase()
+                    textFormat: Text.PlainText
+                    color: space.current ? Theme.text : Theme.textDim
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                MouseArea {
+                    id: spaceArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onClicked: e => {
+                        if (e.button === Qt.LeftButton) { root.workspaceSelected(space.index); return }
+                        spaceMenu.at = space.index
+                        spaceMenu.popup()
+                    }
+                    ToolTip.visible: containsMouse && !space.current
+                    ToolTip.delay: 400
+                    ToolTip.text: space.modelData.name
+                }
+                DropArea { // segurar arquivos em cima abre o espaço, para soltar numa pasta dele
+                    id: spaceDrop
+                    anchors.fill: parent
+                    onEntered: spaceTimer.restart()
+                    onExited: spaceTimer.stop()
+                    Timer { id: spaceTimer; interval: 500; onTriggered: root.workspaceSelected(space.index) }
+                }
+            }
+        }
+    }
+    GlassMenu {
+        id: spaceMenu
+        property int at: -1
+        GlassMenuItem { text: "Renomear…"; onTriggered: root.renameWorkspace(spaceMenu.at) }
+        GlassMenuItem { text: "Remover Espaço"; visible: root.workspaces.length > 1; onTriggered: root.removeWorkspace(spaceMenu.at) }
+        GlassMenuItem { text: "Novo Espaço…"; onTriggered: root.newWorkspace() }
+    }
 
     Row {
         id: tabRow
-        anchors { left: parent.left; leftMargin: 14; top: parent.top; bottom: parent.bottom }
+        anchors { left: spaces.visible ? spaces.right : parent.left; leftMargin: spaces.visible ? 10 : 14; top: parent.top; bottom: parent.bottom }
         spacing: 6
 
         Repeater {
@@ -249,6 +319,10 @@ Item {
         GlassMenuItem {
             text: "Nova Aba"
             onTriggered: root.newTab()
+        }
+        GlassMenuItem {
+            text: "Novo Espaço de Trabalho…"
+            onTriggered: root.newWorkspace()
         }
         GlassMenuItem {
             text: "Reabrir Aba Fechada"
