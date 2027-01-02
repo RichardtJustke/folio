@@ -1,16 +1,20 @@
 #include "QuickFind.h"
 
 #include "Config.h"
+#include "FileIndex.h"
 
 #include <QDateTime>
 #include <QDir>
-#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QMimeDatabase>
+#include <QMutex>
+#include <QSet>
 #include <QStandardPaths>
+#include <QTimer>
+#include <QCoreApplication>
 #include <QUrl>
 #include <QXmlStreamReader>
 #include <QtConcurrent>
@@ -18,8 +22,7 @@
 #include <algorithm>
 
 namespace {
-constexpr int kMaxResults = 40;
-constexpr int kTimeBudgetMs = 2500;
+constexpr int kMaxResults = 60;
 
 QVariantMap describe(const QFileInfo &fi)
 {
@@ -72,47 +75,107 @@ QStringList recentFiles()
     return out;
 }
 
-QVariantList run(const QString &query, std::shared_ptr<std::atomic_bool> cancel)
+// índice da pasta pessoal, compartilhado pelas janelas do processo
+struct SharedIndex {
+    QMutex mutex; // protege ptr e built
+    QMutex building; // uma varredura por vez
+    FileIndex::Ptr ptr;
+    QElapsedTimer built;
+    QElapsedTimer used;
+};
+SharedIndex &shared()
 {
-    QVariantList out;
-    QStringList seen;
-    const auto add = [&](const QFileInfo &fi) {
-        if (seen.contains(fi.absoluteFilePath()))
-            return;
-        seen.append(fi.absoluteFilePath());
-        out.append(describe(fi));
-    };
+    static SharedIndex s;
+    return s;
+}
 
+QString indexFile()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/folio/index.bin";
+}
+
+void rebuildIndex()
+{
+    auto &s = shared();
+    const auto fresh = FileIndex::build(QDir::homePath());
+    {
+        QMutexLocker lock(&s.mutex);
+        s.ptr = fresh;
+        s.built.start();
+    }
+    QDir().mkpath(QFileInfo(indexFile()).absolutePath());
+    fresh->save(indexFile());
+}
+
+// o que houver: memória, depois o cache em disco; na primeira vez de todas, varre agora
+FileIndex::Ptr currentIndex()
+{
+    auto &s = shared();
+    {
+        QMutexLocker lock(&s.mutex);
+        if (s.ptr)
+            return s.ptr; // mesmo com uma varredura em andamento: o resultado novo chega depois
+    }
+    QMutexLocker building(&s.building);
+    {
+        QMutexLocker lock(&s.mutex);
+        if (!s.ptr)
+            s.ptr = FileIndex::load(indexFile(), QDir::homePath());
+        if (s.ptr)
+            return s.ptr;
+    }
+    rebuildIndex();
+    QMutexLocker lock(&s.mutex);
+    return s.ptr;
+}
+
+struct Found {
+    QVariantList items;
+    int total = 0;
+};
+
+Found run(const QString &query, const FileIndex::Filter &filter, std::shared_ptr<std::atomic_bool> cancel)
+{
+    Found out;
     const auto q = query.trimmed();
-    for (const auto &p : recentFiles()) {
-        const QFileInfo fi(p);
-        if (q.isEmpty() ? out.size() < 12 : fi.fileName().contains(q, Qt::CaseInsensitive))
-            add(fi);
-    }
-    if (q.isEmpty())
+    const auto recents = recentFiles();
+    if (q.isEmpty() && filter.empty()) {
+        for (const auto &p : recents.mid(0, 12))
+            out.items.append(describe(QFileInfo(p)));
         return out;
-
-    // nomes na pasta pessoal (sem entrar em pastas ocultas): primeiro os que começam com o termo
-    QVariantList contains;
-    QElapsedTimer clock;
-    clock.start();
-    QDirIterator it(QDir::homePath(), QDir::AllEntries | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-    while (it.hasNext() && !*cancel && clock.elapsed() < kTimeBudgetMs && out.size() < kMaxResults) {
-        it.next();
-        const auto fi = it.fileInfo();
-        if (fi.absoluteFilePath().contains(QLatin1String("/.")))
+    }
+    QSet<QString> seen;
+    const auto add = [&](const QString &path, const FileIndex::Hit *hit) {
+        if (seen.contains(path))
+            return;
+        seen.insert(path);
+        const QFileInfo fi(path);
+        auto item = describe(fi);
+        item.insert("rich", FileIndex::highlight(fi.fileName(), q));
+        item.insert("size", hit ? hit->size : fi.size());
+        item.insert("modified", hit ? hit->modified : fi.lastModified());
+        out.items.append(item);
+    };
+    const auto found = currentIndex()->search(q, filter, kMaxResults, recents, cancel);
+    if (*cancel)
+        return out;
+    // recentes fora da pasta pessoal (outro disco, servidor) não estão no índice
+    const auto home = QDir::homePath() + "/";
+    const auto words = FileIndex::terms(q);
+    for (const auto &p : recents) {
+        if (p.startsWith(home))
             continue;
-        const auto name = fi.fileName();
-        if (name.startsWith(q, Qt::CaseInsensitive))
-            add(fi);
-        else if (contains.size() < kMaxResults && name.contains(q, Qt::CaseInsensitive))
-            contains.append(fi.absoluteFilePath());
+        const QFileInfo fi(p);
+        const auto folded = FileIndex::fold(fi.fileName());
+        if (!std::all_of(words.begin(), words.end(), [&](const QString &w) { return folded.contains(w); })
+            || !FileIndex::matchesKind(fi.fileName(), fi.isDir(), filter.kind) || fi.size() < filter.minSize
+            || (filter.days > 0 && fi.lastModified().daysTo(QDateTime::currentDateTime()) > filter.days))
+            continue;
+        add(p, nullptr);
     }
-    for (const auto &p : std::as_const(contains)) {
-        if (out.size() >= kMaxResults)
-            break;
-        add(QFileInfo(p.toString()));
-    }
+    out.total = found.total + int(out.items.size());
+    for (const auto &h : found.hits)
+        add(h.path, &h);
     return out;
 }
 }
@@ -201,28 +264,74 @@ void QuickFind::cancel()
 {
     if (m_cancel)
         *m_cancel = true;
+    m_open = false;
+    // parado por 2 min, o índice sai da memória (continua no disco)
+    shared().used.start();
+    QTimer::singleShot(120000, qApp, [] {
+        auto &s = shared();
+        if (s.used.elapsed() < 119000)
+            return;
+        QMutexLocker lock(&s.mutex);
+        s.ptr.reset();
+    });
 }
 
-void QuickFind::search(const QString &query)
+void QuickFind::prepare()
+{
+    m_open = true;
+    auto &s = shared();
+    {
+        QMutexLocker lock(&s.mutex);
+        if (s.ptr && s.built.isValid() && s.built.elapsed() < 15000)
+            return;
+    }
+    auto *watcher = new QFutureWatcher<bool>(this);
+    connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher] {
+        const bool rebuilt = watcher->result();
+        watcher->deleteLater();
+        if (rebuilt && m_open && (!m_query.trimmed().isEmpty() || !m_filters.isEmpty()))
+            search(m_query, m_filters);
+    });
+    watcher->setFuture(QtConcurrent::run([] {
+        currentIndex(); // deixa o do disco pronto para as primeiras letras
+        auto &s = shared();
+        QMutexLocker building(&s.building);
+        {
+            QMutexLocker lock(&s.mutex);
+            if (s.built.isValid() && s.built.elapsed() < 15000)
+                return false; // acabou de ser refeito
+        }
+        rebuildIndex();
+        return true;
+    }));
+}
+
+void QuickFind::search(const QString &query, const QVariantMap &filters)
 {
     cancel();
+    m_open = true;
+    m_query = query;
+    m_filters = filters;
     m_cancel = std::make_shared<std::atomic_bool>(false);
     const auto gen = ++m_generation;
     if (!m_searching) {
         m_searching = true;
         emit searchingChanged();
     }
-    auto *watcher = new QFutureWatcher<QVariantList>(this);
-    connect(watcher, &QFutureWatcher<QVariantList>::finished, this, [this, watcher, gen] {
+    FileIndex::Filter filter{filters.value("kind").toString(), filters.value("minSize").toLongLong(), filters.value("days").toInt()};
+    auto *watcher = new QFutureWatcher<Found>(this);
+    connect(watcher, &QFutureWatcher<Found>::finished, this, [this, watcher, gen] {
         watcher->deleteLater();
         if (gen != m_generation)
             return; // já existe uma busca mais nova
-        m_results = watcher->result();
+        const auto found = watcher->result();
+        m_results = found.items;
+        m_total = found.total;
         m_searching = false;
         emit resultsChanged();
         emit searchingChanged();
     });
-    watcher->setFuture(QtConcurrent::run(run, query, m_cancel));
+    watcher->setFuture(QtConcurrent::run(run, query, filter, m_cancel));
 }
 
 QVariantList QuickFind::recent(int limit)

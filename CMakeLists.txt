@@ -35,6 +35,7 @@ qt_add_qml_module(folio
         src/Config.h src/Config.cpp
         src/Tags.h src/Tags.cpp
         src/QuickFind.h src/QuickFind.cpp
+        src/FileIndex.h src/FileIndex.cpp
         src/Settings.h src/Settings.cpp
         src/SwipeGesture.h src/SwipeGesture.cpp
         src/Hasher.h src/Hasher.cpp
@@ -147,5 +148,9 @@ if(FOLIO_TESTS)
     target_include_directories(fileops_test PRIVATE src)
     target_link_libraries(fileops_test PRIVATE Qt6::Gui Qt6::Qml Qt6::Concurrent Qt6::DBus Qt6::Test)
     add_test(NAME fileops COMMAND fileops_test)
-    set_tests_properties(fileops PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_executable(fileindex_test tests/fileindex_test.cpp src/FileIndex.cpp)
+    target_include_directories(fileindex_test PRIVATE src)
+    target_link_libraries(fileindex_test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME fileindex COMMAND fileindex_test)
+    set_tests_properties(fileops fileindex PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
