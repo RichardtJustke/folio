@@ -161,6 +161,7 @@ Item {
                     required property string kind
                     required property string title
                     required property var items
+                    readonly property var file: items[0] ?? ({ name: "", icon: "", isDir: false, index: -1 }) // vazio enquanto a aba fecha
                     width: colList.width
                     height: kind === "header" ? Theme.sectionHeaderHeight : Theme.listRowHeight + 6
                     sourceComponent: kind === "header" ? headerComp : itemComp
@@ -184,29 +185,29 @@ Item {
                         Rectangle {
                             anchors.fill: parent
                             color: area.containsMouse ? Theme.hover
-                                 : column.model && column.model.selectionRevision >= 0 && column.model.isSelected(colRow.items[0].index) ? Theme.selected : "transparent"
+                                 : column.model && column.model.selectionRevision >= 0 && column.model.isSelected(colRow.file.index) ? Theme.selected : "transparent"
                             Row {
                                 anchors { left: parent.left; leftMargin: 10; right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
                                 spacing: 8
                                 FolderIcon {
-                                    visible: colRow.items[0].isDir
+                                    visible: colRow.file.isDir
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 18; height: 18
-                                    glyph: colRow.items[0].glyph || ""
+                                    glyph: colRow.file.glyph || ""
                                 }
                                 Image {
-                                    visible: !colRow.items[0].isDir
+                                    visible: !colRow.file.isDir
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 16; height: 16
                                     sourceSize: Qt.size(32, 32)
                                     asynchronous: true
-                                    source: Settings.fileIcons === "system" ? Theme.icon(colRow.items[0].icon) + "&pack=0"
-                                          : Theme.fileIcon(colRow.items[0].icon, colRow.items[0].name)
+                                    source: Settings.fileIcons === "system" ? Theme.icon(colRow.file.icon) + "&pack=0"
+                                          : Theme.fileIcon(colRow.file.icon, colRow.file.name)
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: Math.min(implicitWidth, parent.width - 40)
-                                    text: colRow.items[0].name
+                                    text: colRow.file.name
                                     color: Theme.text
                                     font.pixelSize: 12
                                     elide: Text.ElideMiddle
@@ -219,7 +220,7 @@ Item {
                                 acceptedButtons: Qt.LeftButton | Qt.MiddleButton
                                 onClicked: e => {
                                     const m = column.model
-                                    const entry = colRow.items[0]
+                                    const entry = colRow.file
                                     if (!m || !entry) return
                                     if (e.button === Qt.MiddleButton && entry.isDir) {
                                         root.openInNewTab(entry.path)
@@ -233,7 +234,7 @@ Item {
                                     }
                                 }
                                 onDoubleClicked: e => {
-                                    const entry = colRow.items[0]
+                                    const entry = colRow.file
                                     if (entry && entry.isDir)
                                         root.openFolder(column.index, entry.path)
                                     else if (entry)
