@@ -155,8 +155,8 @@ Item {
 
     Component {
         id: viewToggle
-        Rectangle { // grade | lista
-            width: 68; height: 32; radius: 16
+        Rectangle { // grade | lista | fotos
+            width: 100; height: 32; radius: 16
             color: Theme.pillBg
             border.width: 1
             border.color: Theme.border
@@ -173,6 +173,12 @@ Item {
                     icon: "view-list-symbolic"
                     checked: root.fileModel.viewMode === "list"
                     onActivated: root.fileModel.viewMode = "list"
+                }
+                ToolButton {
+                    width: 32; height: 28
+                    icon: "view-photos-symbolic"
+                    checked: root.fileModel.viewMode === "photos"
+                    onActivated: root.fileModel.viewMode = "photos"
                 }
             }
         }
@@ -374,6 +380,7 @@ Item {
                 id: moreMenu
                 GlassMenuItem { text: "Ícones"; tick: root.fileModel.viewMode === "grid"; onTriggered: root.fileModel.viewMode = "grid" }
                 GlassMenuItem { text: "Lista"; tick: root.fileModel.viewMode === "list"; onTriggered: root.fileModel.viewMode = "list" }
+                GlassMenuItem { text: "Fotos"; tick: root.fileModel.viewMode === "photos"; onTriggered: root.fileModel.viewMode = "photos" }
                 MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: Theme.border } }
                 GlassMenuItem { text: "Ordenar por Nome"; tick: root.fileModel.sortKey === "name"; onTriggered: root.fileModel.sortBy("name") }
                 GlassMenuItem { text: "Ordenar por Data"; tick: root.fileModel.sortKey === "modified"; onTriggered: root.fileModel.sortBy("modified") }

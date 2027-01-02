@@ -274,7 +274,7 @@ Rectangle {
             source: root.entry ? "image://thumb/" + root.entry.thumb : ""
             fillMode: Image.PreserveAspectFit
             asynchronous: true
-            sourceSize: Qt.size(256, 256)
+            sourceSize: Qt.size(512, 512)
             smooth: true
         }
     }

@@ -715,10 +715,10 @@ Window {
         id: quickLook
         ops: fileOps
         entry: { if (!win.fm) return ({}); win.fm.revision; return win.fm.entry(win.fm.currentIndex) }
-        position: win.fm && win.fm.selectionRevision >= 0 ? win.fm.currentIndex + 1 : 0
-        total: win.fm ? win.fm.count : 0
+        position: win.tab ? win.tab.view.shownPosition : 0
+        total: win.tab ? win.tab.view.shownTotal : 0
         arrowKeys: !!win.fm && win.fm.viewMode === "list"
-        onStep: d => win.fm.moveCurrent(d)
+        onStep: d => win.tab.view.step(d)
         onOpenRequested: { shown = false; win.tab.activate(win.fm.entry(win.fm.currentIndex)) }
         onShownChanged: if (!shown) win.focusView()
     }
@@ -854,6 +854,7 @@ Window {
         { id: "viewGrid", label: "Vista em ícones", group: "Vista", keys: ["Ctrl+1"], when: () => ready, run: () => fm.viewMode = "grid" },
         { id: "viewList", label: "Vista em lista", group: "Vista", keys: ["Ctrl+2"], when: () => ready, run: () => fm.viewMode = "list" },
         { id: "viewColumns", label: "Vista em colunas", group: "Vista", keys: ["Ctrl+3"], when: () => ready, run: () => fm.viewMode = "column" },
+        { id: "viewPhotos", label: "Vista Fotos", group: "Vista", keys: ["Ctrl+4"], when: () => ready, run: () => fm.viewMode = "photos" },
         { id: "hidden", label: "Mostrar/ocultar arquivos ocultos", group: "Vista", keys: ["Ctrl+H"], when: () => ready, run: () => fm.showHidden = !fm.showHidden },
         { id: "extensions", label: "Mostrar/ocultar extensões", group: "Vista", keys: ["Ctrl+E"], when: () => ready, run: () => fm.showExtensions = !fm.showExtensions },
         { id: "preview", label: "Painel de prévia", group: "Vista", keys: ["F3"], when: () => true, run: () => Settings.previewPanel = !Settings.previewPanel },

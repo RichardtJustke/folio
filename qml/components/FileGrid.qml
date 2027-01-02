@@ -15,6 +15,7 @@ Item {
 
     readonly property bool listMode: fileModel.viewMode === "list"
     readonly property bool columnMode: fileModel.viewMode === "column"
+    readonly property bool photoMode: fileModel.viewMode === "photos"
     readonly property bool showLocation: fileModel.isSearch && fileModel.searchRecursive
     readonly property int hMargin: 14
     readonly property int columns: listMode || columnMode ? 1 : Math.max(1, Math.floor(list.width / Theme.tileWidth))
@@ -52,6 +53,12 @@ Item {
     property bool cleanupAvailable: true // o seletor de arquivos não tem essa página
 
     function openItemMenu() { itemMenu.popup() }
+    function openBackgroundMenu() { bgMenu.popup() }
+
+    // para a Visualização Rápida: posição e passos na ordem em que os arquivos aparecem
+    readonly property int shownPosition: fileModel.selectionRevision < 0 ? 0 : photoMode ? photosView.ordinal(fileModel.currentIndex) : fileModel.currentIndex + 1
+    readonly property int shownTotal: photoMode ? photosView.rows.count : fileModel.count
+    function step(d) { photoMode ? photosView.step(d, 0, false) : fileModel.moveCurrent(d) }
 
     // ── animações dos itens ──
     // posições dos itens destruídos na última reconstrução da lista (path → {x, y, t}), para os vizinhos deslizarem
@@ -72,7 +79,7 @@ Item {
 
     function settleTile(fx, path) {
         if (!fx || !fx.parent || fx.shownPath !== path) return
-        const p = fx.mapToItem(list.contentItem, 0, 0)
+        const p = fx.mapToItem(photoMode ? photosView.contentItem : list.contentItem, 0, 0)
         fx.home = p
         if (!root.settled || fileModel.searchQuery !== "") return
         const old = lastPos[path]
@@ -197,6 +204,7 @@ Item {
     }
 
     function ensureCurrentVisible() {
+        if (photoMode) { photosView.showCurrent(); return }
         const row = fileModel.rowOfIndex(fileModel.currentIndex)
         if (row >= 0) list.positionViewAtIndex(row, ListView.Contain)
     }
@@ -219,6 +227,10 @@ Item {
 
     Keys.onPressed: e => {
         const shift = e.modifiers & Qt.ShiftModifier
+        if (photoMode) {
+            const d = { [Qt.Key_Left]: [-1, 0], [Qt.Key_Right]: [1, 0], [Qt.Key_Up]: [0, -1], [Qt.Key_Down]: [0, 1] }[e.key]
+            if (d) { photosView.step(d[0], d[1], shift); e.accepted = true; return }
+        }
         switch (e.key) {
         case Qt.Key_Left: if (!listMode) fileModel.moveCurrent(-1, shift); break
         case Qt.Key_Right: if (!listMode) fileModel.moveCurrent(1, shift); break
@@ -254,14 +266,14 @@ Item {
         id: list
         objectName: "fileList" // medições (FOLIO_BENCH)
         readonly property FileModel fileModel: root.fileModel
-        visible: !root.columnMode
+        visible: !root.columnMode && !root.photoMode
         anchors { left: parent.left; right: parent.right; top: listHeader.bottom; bottom: statusBar.top; leftMargin: root.hMargin; rightMargin: root.hMargin }
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         reuseItems: true
         transform: navShift
         cacheBuffer: 600
-        model: root.fileModel.rows
+        model: root.photoMode ? null : root.fileModel.rows
         topMargin: 4
         bottomMargin: 16
 
@@ -411,10 +423,18 @@ Item {
 
     Text {
         anchors.centerIn: parent
-        visible: !root.fileModel.loading && root.fileModel.count === 0 && !root.columnMode
+        visible: !root.fileModel.loading && root.fileModel.count === 0 && !root.columnMode && !root.photoMode
         text: root.fileModel.error || (root.fileModel.isSearch ? "Nenhum resultado" : "Pasta vazia")
         color: Theme.textFaint
         font.pixelSize: 14
+    }
+
+    PhotosView {
+        id: photosView
+        function ordinal(i) { return rows.measuring ? 0 : rows.ordinal(i) }
+        visible: root.photoMode
+        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: statusBar.top; leftMargin: root.hMargin; rightMargin: root.hMargin }
+        view: root
     }
 
     // ── vista em colunas (Miller columns) ──
@@ -659,9 +679,10 @@ Item {
 
     GlassMenu {
         id: viewMenu
-        GlassMenuItem { text: "Ícones"; tick: !root.listMode && !root.columnMode; onTriggered: root.fileModel.viewMode = "grid" }
+        GlassMenuItem { text: "Ícones"; tick: root.fileModel.viewMode === "grid"; onTriggered: root.fileModel.viewMode = "grid" }
         GlassMenuItem { text: "Lista"; tick: root.listMode; onTriggered: root.fileModel.viewMode = "list" }
         GlassMenuItem { text: "Colunas"; tick: root.columnMode; onTriggered: root.fileModel.viewMode = "column" }
+        GlassMenuItem { text: "Fotos"; tick: root.photoMode; onTriggered: root.fileModel.viewMode = "photos" }
         Separator {}
         GlassMenuItem {
             text: "Mostrar Arquivos Ocultos"

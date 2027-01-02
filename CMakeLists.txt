@@ -37,6 +37,7 @@ qt_add_qml_module(folio
         src/QuickFind.h src/QuickFind.cpp
         src/FileIndex.h src/FileIndex.cpp
         src/Preview.h src/Preview.cpp
+        src/PhotoRows.h src/PhotoRows.cpp
         src/Settings.h src/Settings.cpp
         src/SwipeGesture.h src/SwipeGesture.cpp
         src/Hasher.h src/Hasher.cpp
@@ -64,6 +65,7 @@ qt_add_qml_module(folio
         qml/components/HeaderBar.qml
         qml/components/FileGrid.qml
         qml/components/ColumnView.qml
+        qml/components/PhotosView.qml
         qml/components/FileTile.qml
         qml/components/SectionHeader.qml
         qml/components/FolderIcon.qml

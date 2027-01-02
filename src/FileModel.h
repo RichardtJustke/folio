@@ -82,6 +82,7 @@ public:
     bool loading() const { return m_loading; }
     QString error() const { return m_error; }
     RowModel *rows() { return &m_rows; }
+    const QList<FileEntry> &entries() const { return m_entries; }
     int selectionRevision() const { return m_selectionRevision; }
     int selectedCount() const { return m_selected.size(); }
     qint64 selectedBytes() const;

@@ -20,7 +20,8 @@
 
 namespace {
 
-constexpr int kSize = 256; // "large"
+constexpr int kLarge = 256;  // "large"
+constexpr int kXLarge = 512; // "x-large"
 
 QSet<QString> g_imageMimes;
 QHash<QString, QString> g_thumbnailers; // mime -> Exec
@@ -34,14 +35,15 @@ QThreadPool &pool()
     return p;
 }
 
-QString cacheDir()
+QString cacheDir(int size)
 {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/thumbnails/large";
+    return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
+         + (size > kLarge ? "/thumbnails/x-large" : "/thumbnails/large");
 }
 
-QString cacheFile(const QString &uri)
+QString cacheFile(const QString &uri, int size)
 {
-    return cacheDir() + "/" + QCryptographicHash::hash(uri.toUtf8(), QCryptographicHash::Md5).toHex() + ".png";
+    return cacheDir(size) + "/" + QCryptographicHash::hash(uri.toUtf8(), QCryptographicHash::Md5).toHex() + ".png";
 }
 
 void parseThumbnailer(const QString &file)
@@ -82,7 +84,7 @@ void markFailed(const QString &key)
     g_failed.insert(key);
 }
 
-QImage runThumbnailer(const QString &exec, const QString &path, const QString &uri)
+QImage runThumbnailer(const QString &exec, const QString &path, const QString &uri, int size)
 {
     QTemporaryDir tmp;
     if (!tmp.isValid())
@@ -90,7 +92,7 @@ QImage runThumbnailer(const QString &exec, const QString &path, const QString &u
     const auto out = tmp.filePath("thumb.png");
     QStringList args = QProcess::splitCommand(exec);
     for (auto &a : args) {
-        a.replace("%i", path).replace("%u", uri).replace("%o", out).replace("%s", QString::number(kSize));
+        a.replace("%i", path).replace("%u", uri).replace("%o", out).replace("%s", QString::number(size));
         a.replace("%%", "%");
     }
     if (args.isEmpty())
@@ -110,8 +112,9 @@ QImage runThumbnailer(const QString &exec, const QString &path, const QString &u
 
 void saveToCache(QImage img, const QString &file, const QString &uri, const QFileInfo &fi, const QString &mime)
 {
-    QDir().mkpath(cacheDir());
-    QFile::setPermissions(cacheDir(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    const auto dir = QFileInfo(file).absolutePath();
+    QDir().mkpath(dir);
+    QFile::setPermissions(dir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     img.setText("Thumb::URI", uri);
     img.setText("Thumb::MTime", QString::number(fi.lastModified().toSecsSinceEpoch()));
     img.setText("Thumb::Size", QString::number(fi.size()));
@@ -154,7 +157,7 @@ public:
     void run() override
     {
         if (!g_quitting && !m_canceled)
-            m_image = Thumbnailer::load(m_path);
+            m_image = Thumbnailer::load(m_path, m_size.width());
         if (!m_image.isNull() && m_size.isValid() && (m_image.width() > m_size.width() || m_image.height() > m_size.height()))
             m_image = m_image.scaled(m_size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         if (!m_image.isNull()) {
@@ -198,11 +201,12 @@ bool canThumbnail(const QString &mime)
     return g_imageMimes.contains(mime) || g_thumbnailers.contains(mime);
 }
 
-QImage load(const QString &path)
+QImage load(const QString &path, int wanted)
 {
+    const int size = wanted > kLarge ? kXLarge : kLarge;
     const QFileInfo fi(path);
     const auto uri = QString::fromUtf8(QUrl::fromLocalFile(fi.absoluteFilePath()).toEncoded());
-    const auto file = cacheFile(uri);
+    const auto file = cacheFile(uri, size);
     const auto mtime = QString::number(fi.lastModified().toSecsSinceEpoch());
     const auto key = uri + "@" + mtime;
     if (failed(key))
@@ -219,16 +223,16 @@ QImage load(const QString &path)
         QImageReader reader(path);
         reader.setAutoTransform(true);
         const auto sz = reader.size();
-        if (sz.isValid() && (sz.width() > kSize || sz.height() > kSize))
-            reader.setScaledSize(sz.scaled(kSize, kSize, Qt::KeepAspectRatio));
+        if (sz.isValid() && (sz.width() > size || sz.height() > size))
+            reader.setScaledSize(sz.scaled(size, size, Qt::KeepAspectRatio));
         img = reader.read();
         // imagens pequenas não precisam de cache
-        if (!img.isNull() && sz.isValid() && sz.width() <= kSize && sz.height() <= kSize)
+        if (!img.isNull() && sz.isValid() && sz.width() <= size && sz.height() <= size)
             return img;
     } else if (g_thumbnailers.contains(mime)) {
-        img = runThumbnailer(g_thumbnailers.value(mime), fi.absoluteFilePath(), uri);
-        if (img.width() > kSize || img.height() > kSize)
-            img = img.scaled(kSize, kSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        img = runThumbnailer(g_thumbnailers.value(mime), fi.absoluteFilePath(), uri, size);
+        if (img.width() > size || img.height() > size)
+            img = img.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
 
     if (img.isNull()) {
