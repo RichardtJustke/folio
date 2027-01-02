@@ -428,19 +428,19 @@ Listing listArchive(const QString &archivePath)
     const auto today = QDate::currentDate();
 
     for (const auto &line : lines) {
-        const auto trimmed = line.trimmed();
-        if (trimmed.isEmpty())
-            continue;
-        if (trimmed.startsWith("Archive:") || trimmed.startsWith("  Length") || trimmed.startsWith(" --------"))
-            continue;
-        QString name;
-        if (suffix == "zip") {
-            const auto parts = trimmed.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
-            if (parts.size() < 4)
+        QString name = line;
+        qint64 size = 0;
+        QDateTime when(today, QTime(0, 0));
+        if (suffix == "zip") { // "  123  2024-01-31 10:20   nome com espaços.txt"; o resto é cabeçalho e total
+            static const QRegularExpression row(QStringLiteral("^\\s*(\\d+)\\s+(\\d{4}-\\d\\d-\\d\\d|\\d\\d-\\d\\d-\\d{2,4})\\s+(\\d\\d:\\d\\d)\\s{1,3}(.+)$"));
+            const auto m = row.match(line);
+            if (!m.hasMatch())
                 continue;
-            name = parts.last();
-        } else {
-            name = trimmed;
+            size = m.captured(1).toLongLong();
+            const auto date = QDateTime::fromString(m.captured(2) + " " + m.captured(3), "yyyy-MM-dd HH:mm");
+            if (date.isValid())
+                when = date;
+            name = m.captured(4);
         }
         if (name.endsWith('/'))
             continue;
@@ -451,8 +451,8 @@ Listing listArchive(const QString &archivePath)
         e.isDir = false;
         e.isHidden = false;
         e.isSymlink = false;
-        e.modified = QDateTime(today, QTime(0, 0));
-        e.size = 0;
+        e.modified = when;
+        e.size = size;
         e.itemCount = -1;
         e.preview = "icon";
         e.icon = "text-x-generic";
