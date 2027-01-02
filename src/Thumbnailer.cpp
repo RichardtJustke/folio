@@ -1,5 +1,6 @@
 #include "Thumbnailer.h"
 
+#include <QCache>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
@@ -124,24 +125,48 @@ void saveToCache(QImage img, const QString &file, const QString &uri, const QFil
     }
 }
 
+// Miniaturas já mostradas (até 64 MB): voltar a elas não relê nem decodifica o PNG do disco
+QMutex g_memoryMutex;
+QCache<QString, QImage> g_memory(64 * 1024);
+
 class ThumbResponse : public QQuickImageResponse, public QRunnable
 {
 public:
-    ThumbResponse(const QString &path, const QSize &size) : m_path(path), m_size(size) { setAutoDelete(false); }
+    ThumbResponse(const QString &id, const QSize &size)
+        : m_key(id + QStringLiteral("@%1").arg(size.width())), m_path(Thumbnailer::decodeId(id.section('/', 0, 0))), m_size(size)
+    {
+        setAutoDelete(false);
+    }
+
+    bool fromMemory()
+    {
+        QMutexLocker l(&g_memoryMutex);
+        if (const auto *img = g_memory.object(m_key))
+            m_image = *img;
+        return !m_image.isNull();
+    }
+
+    void cancel() override { m_canceled = true; } // rolou para fora da tela antes da vez dela
 
     QQuickTextureFactory *textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
     QString errorString() const override { return m_image.isNull() ? QStringLiteral("sem miniatura") : QString(); }
 
     void run() override
     {
-        if (!g_quitting)
+        if (!g_quitting && !m_canceled)
             m_image = Thumbnailer::load(m_path);
         if (!m_image.isNull() && m_size.isValid() && (m_image.width() > m_size.width() || m_image.height() > m_size.height()))
             m_image = m_image.scaled(m_size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        if (!m_image.isNull()) {
+            QMutexLocker l(&g_memoryMutex);
+            g_memory.insert(m_key, new QImage(m_image), qMax(1, int(m_image.sizeInBytes() / 1024)));
+        }
         emit finished();
     }
 
 private:
+    QString m_key;
+    std::atomic_bool m_canceled = false;
     QString m_path;
     QSize m_size;
     QImage m_image;
@@ -241,8 +266,10 @@ ThumbnailProvider::ThumbnailProvider()
 
 QQuickImageResponse *ThumbnailProvider::requestImageResponse(const QString &id, const QSize &requestedSize)
 {
-    const auto path = Thumbnailer::decodeId(id.section('/', 0, 0));
-    auto *resp = new ThumbResponse(path, requestedSize);
-    pool().start(resp);
+    auto *resp = new ThumbResponse(id, requestedSize);
+    if (resp->fromMemory()) // o sinal precisa sair depois que o Qt já se ligou a ele
+        QMetaObject::invokeMethod(resp, &QQuickImageResponse::finished, Qt::QueuedConnection);
+    else
+        pool().start(resp);
     return resp;
 }

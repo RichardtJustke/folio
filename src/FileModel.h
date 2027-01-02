@@ -116,6 +116,7 @@ signals:
     void searchChanged();
     void columnsChanged();
     void entriesChanged();
+    void reloaded(); // a pasta foi relida, mesmo que nada tenha mudado
     void loadingChanged();
     void selectionChanged();
     void currentIndexChanged();

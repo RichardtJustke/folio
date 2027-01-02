@@ -8,6 +8,7 @@ Item {
     required property var view
     property bool selected: false
     property bool renaming: false
+    property alias live: interaction.live
 
     height: Theme.tileHeight
 
@@ -33,11 +34,11 @@ Item {
             Behavior on scale { NumberAnimation { duration: Theme.dur(180); easing.type: Easing.OutBack } }
             Behavior on color { ColorAnimation { duration: Theme.dur(120) } }
 
-            FolderIcon {
-                visible: root.entry.isDir
+            Loader {
+                active: root.entry.isDir
                 anchors.centerIn: parent
                 width: Theme.iconSize; height: Theme.iconSize
-                glyph: root.entry.glyph
+                sourceComponent: FolderIcon { glyph: root.entry.glyph }
             }
             Image {
                 visible: !root.entry.isDir && !thumb.ready
@@ -55,7 +56,8 @@ Item {
                 visible: ready
                 anchors.centerIn: parent
                 width: Theme.iconSize - 4; height: width
-                sourceSize: Qt.size(256, 256)
+                readonly property int px: Theme.iconSize * Screen.devicePixelRatio <= 128 ? 128 : 256
+                sourceSize: Qt.size(px, px) // do tamanho em que aparece: menos memória de vídeo
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
                 cache: false
@@ -70,21 +72,24 @@ Item {
                 border.color: Theme.overlay(0.18)
                 radius: 2
             }
-            Rectangle { // estado no Git
+            Loader { // estado no Git
                 readonly property string code: root.view.gitStatus(root.entry.path)
-                visible: code !== ""
+                active: code !== ""
                 anchors { right: parent.right; bottom: parent.bottom; margins: 4 }
-                width: code === "dir" ? 8 : 15; height: width; radius: width / 2
-                color: Theme.gitColor(code)
-                border.width: 1.5
-                border.color: Theme.light ? "white" : "#2a2a2c"
-                Text {
-                    visible: parent.code !== "dir"
-                    anchors.centerIn: parent
-                    text: parent.code === "?" ? "+" : parent.code
-                    color: "white"
-                    font.pixelSize: 8
-                    font.weight: Font.Bold
+                sourceComponent: Rectangle {
+                    readonly property string code: parent ? parent.code : ""
+                    width: code === "dir" ? 8 : 15; height: width; radius: width / 2
+                    color: Theme.gitColor(code)
+                    border.width: 1.5
+                    border.color: Theme.light ? "white" : "#2a2a2c"
+                    Text {
+                        visible: parent.code !== "dir"
+                        anchors.centerIn: parent
+                        text: parent.code === "?" ? "+" : parent.code
+                        color: "white"
+                        font.pixelSize: 8
+                        font.weight: Font.Bold
+                    }
                 }
             }
             Image { // emblema de link simbólico
@@ -92,13 +97,13 @@ Item {
                 anchors { left: parent.left; bottom: parent.bottom; margins: 6 }
                 width: 16; height: 16
                 sourceSize: Qt.size(32, 32)
-                source: Theme.icon("emblem-symbolic-link")
+                source: root.entry.isSymlink ? Theme.icon("emblem-symbolic-link") : ""
             }
         }
 
         Item { // nome (ou editor)
             width: parent.width
-            height: root.renaming ? editor.height : nameBg.height
+            height: root.renaming && editor.item ? editor.item.height : nameBg.height
 
             Rectangle {
                 id: nameBg
@@ -133,14 +138,16 @@ Item {
                 }
             }
 
-            RenameField {
+            Loader {
                 id: editor
-                visible: root.renaming
+                active: root.renaming
                 width: parent.width
-                entry: root.entry
-                horizontalAlignment: Text.AlignHCenter
-                onCommitted: n => root.view.commitRename(root.entry.path, n)
-                onCanceled: root.view.cancelRename()
+                sourceComponent: RenameField {
+                    entry: root.entry
+                    horizontalAlignment: Text.AlignHCenter
+                    onCommitted: n => root.view.commitRename(root.entry.path, n)
+                    onCanceled: root.view.cancelRename()
+                }
             }
         }
 

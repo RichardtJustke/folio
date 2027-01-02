@@ -60,25 +60,21 @@ Item {
     property bool settled: false // só anima depois que a pasta terminou de carregar
 
     function registerTile(fx) {
-        liveTiles[fx.entry.path] = fx
-        Qt.callLater(settleTile, fx)
+        liveTiles[fx.shownPath] = fx
+        Qt.callLater(settleTile, fx, fx.shownPath)
     }
 
     function unregisterTile(fx) {
-        try {
-            const path = fx.entry.path
-            if (liveTiles[path] === fx) delete liveTiles[path]
-            if (fx.parent && list.contentItem) {
-                const p = fx.mapToItem(list.contentItem, 0, 0)
-                lastPos[path] = { x: p.x, y: p.y, t: Date.now() }
-            }
-        } catch (e) {}
+        const path = fx.shownPath
+        if (liveTiles[path] === fx) delete liveTiles[path]
+        if (fx.home) lastPos[path] = { x: fx.home.x, y: fx.home.y, t: Date.now() }
     }
 
-    function settleTile(fx) {
-        if (!fx || !fx.parent || !root.settled || fileModel.searchQuery !== "") return
-        const path = fx.entry.path
+    function settleTile(fx, path) {
+        if (!fx || !fx.parent || fx.shownPath !== path) return
         const p = fx.mapToItem(list.contentItem, 0, 0)
+        fx.home = p
+        if (!root.settled || fileModel.searchQuery !== "") return
         const old = lastPos[path]
         if (old && Date.now() - old.t < 500) {
             const dx = old.x - p.x, dy = old.y - p.y
@@ -360,8 +356,16 @@ Item {
             radius: 2
         }
 
+        // linha vazia de arquivo: completa a última linha da grade sem criar nem destruir itens
+        readonly property var blank: ({ index: -1, name: "", path: "", location: "", icon: "", glyph: "", typeName: "", mime: "", thumb: "",
+                                        preview: "icon", tags: [], extension: "", isArchive: false, isDir: false, isHidden: false,
+                                        isSymlink: false, itemCount: -1, size: 0, modified: undefined })
+
         delegate: Loader {
             id: rowLoader
+            property bool live: true
+            ListView.onPooled: live = false
+            ListView.onReused: live = true
             required property string kind
             required property string title
             required property var items
@@ -377,14 +381,16 @@ Item {
                 id: gridComp
                 Row {
                     Repeater {
-                        model: rowLoader.items
+                        model: root.columns // e não os arquivos: assim a linha reciclada mantém os itens
                         FileTile {
-                            required property var modelData
-                            entry: modelData
+                            required property int index
+                            entry: rowLoader.items[index] ?? list.blank
+                            live: rowLoader.live
+                            visible: entry.index >= 0
                             view: root
                             width: root.cellWidth
-                            selected: root.fileModel.selectionRevision >= 0 && root.fileModel.isSelected(modelData.index)
-                            renaming: root.fileModel.renamingPath === modelData.path
+                            selected: root.fileModel.selectionRevision >= 0 && root.fileModel.isSelected(entry.index)
+                            renaming: entry.index >= 0 && root.fileModel.renamingPath === entry.path
                         }
                     }
                 }
@@ -392,7 +398,8 @@ Item {
             Component {
                 id: listComp
                 FileListRow {
-                    entry: rowLoader.items[0]
+                    entry: rowLoader.items[0] ?? list.blank
+                    live: rowLoader.live
                     view: root
                     width: rowLoader.width
                     selected: root.fileModel.selectionRevision >= 0 && root.fileModel.isSelected(entry.index)

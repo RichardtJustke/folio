@@ -19,6 +19,7 @@ public:
         QString title;
         int first = 0; // índice da primeira entrada
         int count = 0;
+        bool operator==(const Row &) const = default;
     };
 
     explicit RowModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
@@ -27,6 +28,7 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
+    // avisa a vista só das linhas que mudaram, para ela reaproveitar os itens já montados
     void rebuild(const QList<FileEntry> &entries, int columns, bool grouped);
     int rowOfEntry(int entryIndex) const;
     int verticalNeighbor(int entryIndex, int direction) const; // mesma coluna, linha acima/abaixo
@@ -38,5 +40,5 @@ public:
 
 private:
     QList<Row> m_rows;
-    const QList<FileEntry> *m_entries = nullptr;
+    QList<FileEntry> m_entries; // cópia (compartilhada): serve para comparar com a próxima lista
 };

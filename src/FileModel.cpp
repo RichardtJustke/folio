@@ -729,6 +729,12 @@ void FileModel::applyEntries(QList<FileEntry> entries, const QString &error, qui
     m_loading = false;
     emit loadingChanged();
 
+    emit reloaded();
+
+    // o disco avisou, mas nada do que aparece mudou (comum com downloads em andamento)
+    if (m_knownDir == m_path && m_query.isEmpty() && m_pendingSelect.isEmpty() && error == m_error && entries == m_all)
+        return;
+
     // itens que surgiram numa pasta já listada (para animar a entrada); busca e primeira listagem não contam
     m_fresh.clear();
     QSet<QString> now;

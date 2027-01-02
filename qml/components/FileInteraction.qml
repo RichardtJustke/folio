@@ -21,56 +21,90 @@ Item {
     property real shakeX: 0
     Translate { id: fxShift; x: root.slideX + root.shakeX; y: root.slideY }
 
+    // as animações só existem nos itens que precisaram de uma (montar todas pesava na rolagem)
+    property var fx: null
+    function effects() {
+        if (!fx) fx = fxComp.createObject(root)
+        return fx
+    }
+
     // vizinhos deslizam para o novo lugar quando algo some ou muda de ordem
     function slideFrom(dx, dy) {
         if (!Theme.motion) return
         slideX = dx
         slideY = dy
-        slideAnim.restart()
-    }
-    ParallelAnimation {
-        id: slideAnim
-        NumberAnimation { target: root; property: "slideX"; to: 0; duration: Theme.dur(320); easing.type: Easing.OutCubic }
-        NumberAnimation { target: root; property: "slideY"; to: 0; duration: Theme.dur(320); easing.type: Easing.OutCubic }
+        effects().slide.restart()
     }
 
     // item novo (criado, extraído, colado): cresce com leve "mola", em cascata
     function pop(order) {
         if (!Theme.motion || !parent) return
-        popAnim.delay = Math.min(order, 8) * 60
-        popAnim.restart()
+        effects().popDelay = Math.min(order, 8) * 60
+        effects().pop.restart()
     }
-    SequentialAnimation {
-        id: popAnim
-        property int delay: 0
-        ScriptAction { script: { root.parent.scale = 0.6; root.parent.opacity = 0 } }
-        PauseAnimation { duration: Theme.dur(popAnim.delay) }
-        ParallelAnimation {
-            NumberAnimation { target: root.parent; property: "opacity"; to: 1; duration: Theme.dur(160) }
-            SequentialAnimation {
-                NumberAnimation { target: root.parent; property: "scale"; to: 1.06; duration: Theme.dur(230); easing.type: Easing.OutCubic }
-                NumberAnimation { target: root.parent; property: "scale"; to: 1; duration: Theme.dur(150); easing.type: Easing.InOutQuad }
+
+    function shake() {
+        if (Theme.motion) effects().shake.restart()
+    }
+
+    // o item vai mostrar outro arquivo: nada da animação anterior pode sobrar
+    function resetEffects() {
+        if (fx) { fx.slide.stop(); fx.pop.stop(); fx.shake.stop() }
+        slideX = 0
+        slideY = 0
+        shakeX = 0
+        if (parent) { parent.scale = 1; parent.opacity = 1 }
+    }
+
+    Component {
+        id: fxComp
+        QtObject {
+            id: anims
+            property int popDelay: 0
+            readonly property ParallelAnimation slide: ParallelAnimation {
+                NumberAnimation { target: root; property: "slideX"; to: 0; duration: Theme.dur(320); easing.type: Easing.OutCubic }
+                NumberAnimation { target: root; property: "slideY"; to: 0; duration: Theme.dur(320); easing.type: Easing.OutCubic }
+            }
+            readonly property SequentialAnimation pop: SequentialAnimation {
+                ScriptAction { script: { root.parent.scale = 0.6; root.parent.opacity = 0 } }
+                PauseAnimation { duration: Theme.dur(anims.popDelay) }
+                ParallelAnimation {
+                    NumberAnimation { target: root.parent; property: "opacity"; to: 1; duration: Theme.dur(160) }
+                    SequentialAnimation {
+                        NumberAnimation { target: root.parent; property: "scale"; to: 1.06; duration: Theme.dur(230); easing.type: Easing.OutCubic }
+                        NumberAnimation { target: root.parent; property: "scale"; to: 1; duration: Theme.dur(150); easing.type: Easing.InOutQuad }
+                    }
+                }
+            }
+            readonly property SequentialAnimation shake: SequentialAnimation {
+                NumberAnimation { target: root; property: "shakeX"; to: -7; duration: Theme.dur(60) }
+                NumberAnimation { target: root; property: "shakeX"; to: 7; duration: Theme.dur(90) }
+                NumberAnimation { target: root; property: "shakeX"; to: -4; duration: Theme.dur(80) }
+                NumberAnimation { target: root; property: "shakeX"; to: 0; duration: Theme.dur(60) }
             }
         }
     }
 
-    function shake() {
-        if (!Theme.motion) return
-        shakeAnim.restart()
+    // ── registro na vista: a lista recicla os itens, então o mesmo item passa por vários arquivos ──
+    property bool live: true // false enquanto a linha está guardada para reuso
+    readonly property string key: live ? entry.path : ""
+    property string shownPath: "" // arquivo registrado agora
+    property var home: null       // última posição assentada, em coordenadas da lista
+    property bool ready: false
+    onKeyChanged: if (ready) rebind()
+    function rebind() {
+        if (key === shownPath) return
+        if (shownPath) { view.unregisterTile(root); resetEffects() }
+        shownPath = key
+        home = null
+        if (shownPath) view.registerTile(root)
     }
-    SequentialAnimation {
-        id: shakeAnim
-        NumberAnimation { target: root; property: "shakeX"; to: -7; duration: Theme.dur(60) }
-        NumberAnimation { target: root; property: "shakeX"; to: 7; duration: Theme.dur(90) }
-        NumberAnimation { target: root; property: "shakeX"; to: -4; duration: Theme.dur(80) }
-        NumberAnimation { target: root; property: "shakeX"; to: 0; duration: Theme.dur(60) }
-    }
-
     Component.onCompleted: {
         parent.transform = fxShift
-        view.registerTile(root)
+        ready = true
+        rebind()
     }
-    Component.onDestruction: if (view) view.unregisterTile(root)
+    Component.onDestruction: if (view && shownPath) view.unregisterTile(root)
 
     MouseArea {
         id: mouse

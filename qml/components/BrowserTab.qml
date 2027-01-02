@@ -70,7 +70,7 @@ Item {
     Timer { id: gitRefresh; interval: 400; onTriggered: git.refresh() }
     Connections {
         target: fm
-        function onEntriesChanged() { if (git.active) gitRefresh.restart() }
+        function onReloaded() { if (git.active) gitRefresh.restart() }
     }
 
     FileModel {

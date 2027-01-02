@@ -26,4 +26,6 @@ struct FileEntry {
     bool isHidden = false;
     bool isSymlink = false;
     DateSection section = DateSection::Older;
+
+    bool operator==(const FileEntry &) const = default;
 };

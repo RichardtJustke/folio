@@ -18,7 +18,7 @@ QVariant RowModel::data(const QModelIndex &index, int role) const
     case ItemsRole: {
         QVariantList items;
         for (int i = r.first; i < r.first + r.count; ++i)
-            items.append(entryToMap(m_entries->at(i), i));
+            items.append(entryToMap(m_entries.at(i), i));
         return items;
     }
     }
@@ -32,9 +32,7 @@ QHash<int, QByteArray> RowModel::roleNames() const
 
 void RowModel::rebuild(const QList<FileEntry> &entries, int columns, bool grouped)
 {
-    beginResetModel();
-    m_entries = &entries;
-    m_rows.clear();
+    QList<Row> rows;
     columns = qMax(1, columns);
 
     int i = 0;
@@ -44,15 +42,51 @@ void RowModel::rebuild(const QList<FileEntry> &entries, int columns, bool groupe
             const auto sec = entries.at(i).section;
             while (end < entries.size() && entries.at(end).section == sec)
                 ++end;
-            m_rows.append({true, sectionTitle(sec), i, 0});
+            rows.append({true, sectionTitle(sec), i, 0});
         } else {
             end = entries.size();
         }
         for (int j = i; j < end; j += columns)
-            m_rows.append({false, {}, j, qMin(columns, end - j)});
+            rows.append({false, {}, j, qMin(columns, end - j)});
         i = end;
     }
-    endResetModel();
+
+    const int common = qMin(m_rows.size(), rows.size());
+    const auto same = [&](int r) {
+        const auto &row = rows.at(r);
+        if (m_rows.at(r) != row)
+            return false;
+        for (int k = row.first; k < row.first + row.count; ++k)
+            if (m_entries.at(k) != entries.at(k))
+                return false;
+        return true;
+    };
+    QList<bool> keep(common);
+    for (int r = 0; r < common; ++r)
+        keep[r] = same(r);
+
+    if (m_rows.size() > rows.size()) {
+        beginRemoveRows({}, rows.size(), m_rows.size() - 1);
+        m_rows.resize(rows.size());
+        endRemoveRows();
+    }
+    const auto extra = rows.mid(common);
+    rows.resize(common);
+    m_rows = rows;
+    m_entries = entries;
+    for (int r = 0; r < common; ++r) {
+        if (keep.at(r))
+            continue;
+        const int first = r;
+        while (r + 1 < common && !keep.at(r + 1))
+            ++r;
+        emit dataChanged(index(first), index(r));
+    }
+    if (!extra.isEmpty()) {
+        beginInsertRows({}, common, common + extra.size() - 1);
+        m_rows += extra;
+        endInsertRows();
+    }
 }
 
 int RowModel::rowOfEntry(int entryIndex) const

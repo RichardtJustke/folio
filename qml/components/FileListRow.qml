@@ -8,6 +8,7 @@ Item {
     required property var view
     property bool selected: false
     property bool renaming: false
+    property alias live: interaction.live
 
     height: Theme.listRowHeight
 
@@ -39,7 +40,7 @@ Item {
                 id: icon
                 anchors.verticalCenter: parent.verticalCenter
                 width: 18; height: 18
-                FolderIcon { visible: root.entry.isDir; anchors.fill: parent; glyph: root.entry.glyph }
+                Loader { active: root.entry.isDir; anchors.fill: parent; sourceComponent: FolderIcon { glyph: root.entry.glyph } }
                 Image {
                     visible: !root.entry.isDir
                     anchors.fill: parent
@@ -83,12 +84,14 @@ Item {
                 font.pixelSize: Theme.fontSize
                 elide: Text.ElideMiddle
             }
-            RenameField {
-                visible: root.renaming
+            Loader {
+                active: root.renaming
                 anchors { left: icon.right; leftMargin: 6; right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                entry: root.entry
-                onCommitted: n => root.view.commitRename(root.entry.path, n)
-                onCanceled: root.view.cancelRename()
+                sourceComponent: RenameField {
+                    entry: root.entry
+                    onCommitted: n => root.view.commitRename(root.entry.path, n)
+                    onCanceled: root.view.cancelRename()
+                }
             }
         }
 
