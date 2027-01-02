@@ -3,6 +3,7 @@
 #include <QMutex>
 #include <QFileInfo>
 #include <QObject>
+#include <QVariantList>
 #include <QPointF>
 #include <QQmlEngine>
 #include <QStringList>
@@ -25,6 +26,10 @@ class FileOps : public QObject
     Q_PROPERTY(QString busyLabel READ busyLabel NOTIFY busyChanged)
     Q_PROPERTY(bool canPaste READ canPaste NOTIFY canPasteChanged)
     Q_PROPERTY(QStringList cutPaths READ cutPaths NOTIFY canPasteChanged) // recortados (Ctrl+X): aparecem esmaecidos
+    Q_PROPERTY(QString busyDetail READ busyDetail NOTIFY busyChanged) // "3 itens → Documentos"
+    Q_PROPERTY(bool paused READ paused NOTIFY pausedChanged)
+    Q_PROPERTY(bool canPause READ canPause NOTIFY busyChanged) // ferramentas externas (zip, ffmpeg) não pausam
+    Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged) // esperando a vez: [{label, detail}]
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoChanged)
     Q_PROPERTY(QString undoLabel READ undoLabel NOTIFY undoChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY undoChanged)
@@ -42,6 +47,17 @@ public:
 
     struct JobState {
         std::atomic_bool cancel{false};
+        std::atomic_bool paused{false};
+        // chamado entre um pedaço e outro: segura enquanto estiver em pausa e diz se é para parar
+        bool stop()
+        {
+            if (paused && !cancel) {
+                QMutexLocker lock(&mutex);
+                while (paused && !cancel)
+                    cond.wait(&mutex, 200);
+            }
+            return cancel;
+        }
         QMutex mutex;
         QWaitCondition cond;
         int answer = -1;
@@ -61,6 +77,12 @@ public:
     qint64 bytesPerSec() const { return m_bytesPerSec; }
     int etaSeconds() const { return m_etaSeconds; }
     QString busyLabel() const { return m_busyLabel; }
+    QString busyDetail() const { return m_busyDetail; }
+    bool paused() const { return m_job && m_job->paused; }
+    bool canPause() const { return m_job != nullptr; }
+    QVariantList queue() const;
+    Q_INVOKABLE void togglePause();
+    Q_INVOKABLE void removeQueued(int index);
     bool canPaste() const;
     QStringList cutPaths() const { return m_cutPaths; }
     bool canUndo() const { return !m_undo.isEmpty(); }
@@ -165,6 +187,8 @@ signals:
     void speedChanged();
     void canPasteChanged();
     void undoChanged();
+    void pausedChanged();
+    void queueChanged();
     void errorOccurred(const QString &message);
     void finished(const QString &message);
     void conflict(const QString &name, const QString &destDir, bool isDir);
@@ -182,7 +206,11 @@ private:
 
     void setClipboard(const QStringList &paths, bool cut);
     void runJob(const QString &label, const QString &doneMessage, Job job,
-                std::function<void(const JobResult &)> onDone = {});
+                std::function<void(const JobResult &)> onDone = {}, const QString &detail = {});
+    struct Queued { QString label; QString detail; std::function<void()> start; };
+    // ocupado: guarda para começar quando a operação atual terminar e devolve true
+    bool enqueue(const QString &label, const QString &detail, std::function<void()> start);
+    void startNext();
     void pushUndo(UndoKind kind, const Pairs &pairs);
     void keepUndo(const UndoEntry &entry); // sem apagar o que dá para refazer
     static QString undoName(UndoKind kind);
@@ -194,6 +222,8 @@ private:
     QList<UndoEntry> m_undo;
     QList<UndoEntry> m_redo;
     QString m_busyLabel;
+    QString m_busyDetail;
+    QList<Queued> m_queue;
     qint64 m_bytesPerSec = 0;
     int m_etaSeconds = -1;
     qint64 m_bytesDone = 0;

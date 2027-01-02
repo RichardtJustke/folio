@@ -112,7 +112,7 @@ bool copyContents(int in, int out, qint64 size, FileOps::JobState &state, const 
     }
     bool moved = false;
     while (size > 0) {
-        if (state.cancel)
+        if (state.stop())
             return false;
         const auto n = copy_file_range(in, nullptr, out, nullptr, kChunk * 8, 0);
         if (n > 0) {
@@ -129,7 +129,7 @@ bool copyContents(int in, int out, qint64 size, FileOps::JobState &state, const 
     // também termina arquivos que dizem ter tamanho 0 mas têm conteúdo (/proc, /sys)
     QByteArray buf(kChunk, Qt::Uninitialized);
     for (;;) {
-        if (state.cancel)
+        if (state.stop())
             return false;
         const auto got = read(in, buf.data(), buf.size());
         if (got == 0)
@@ -204,7 +204,7 @@ bool flushTo(const QString &path)
 
 bool copyTree(const QString &src, const QString &dst, FileOps::JobState &state, const Progress &progress, QString &err)
 {
-    if (state.cancel)
+    if (state.stop())
         return false;
     const QFileInfo fi(src);
     if (fi.isSymLink()) {
@@ -257,7 +257,7 @@ bool moveOne(const QString &src, const QString &dst, FileOps::JobState &state, c
         return true;
     }
     if (!copyTree(src, dst, state, progress, err)) {
-        if (state.cancel)
+        if (state.stop())
             removeTree(dst); // descarta cópia parcial; a origem segue intacta
         return false;
     }
@@ -529,7 +529,58 @@ void FileOps::cancel()
     if (!m_job)
         return;
     m_job->cancel = true;
+    emit pausedChanged();
     m_job->cond.wakeAll();
+}
+
+void FileOps::togglePause()
+{
+    if (!m_job)
+        return;
+    m_job->paused = !m_job->paused;
+    m_job->cond.wakeAll();
+    m_bytesPerSec = 0;
+    m_etaSeconds = -1;
+    m_lastBytes = qint64(m_progress * m_bytesTotal);
+    m_speedTimer.restart();
+    emit pausedChanged();
+    emit speedChanged();
+}
+
+QVariantList FileOps::queue() const
+{
+    QVariantList out;
+    for (const auto &q : m_queue)
+        out.append(QVariantMap{{"label", q.label}, {"detail", q.detail}});
+    return out;
+}
+
+bool FileOps::enqueue(const QString &label, const QString &detail, std::function<void()> start)
+{
+    if (!m_busy)
+        return false;
+    m_queue.append({label, detail, std::move(start)});
+    emit queueChanged();
+    return true;
+}
+
+void FileOps::removeQueued(int index)
+{
+    if (index < 0 || index >= m_queue.size())
+        return;
+    m_queue.removeAt(index);
+    emit queueChanged();
+}
+
+void FileOps::startNext()
+{
+    if (m_busy || m_queue.isEmpty())
+        return;
+    const auto next = m_queue.takeFirst();
+    emit queueChanged();
+    next.start();
+    if (!m_busy) // não chegou a começar (destino sumiu, ferramenta ausente)
+        QMetaObject::invokeMethod(this, &FileOps::startNext, Qt::QueuedConnection);
 }
 
 void FileOps::transfer(const QStringList &sources, const QString &destDir, bool move)
@@ -549,7 +600,7 @@ void FileOps::transfer(const QStringList &sources, const QString &destDir, bool 
             progress(total > 0 ? qMin(1.0, qreal(done) / total) : 1.0);
         };
         for (const auto &src : sources) {
-            if (state.cancel)
+            if (state.stop())
                 break;
             const QFileInfo fi(src);
             const bool isDir = fi.isDir() && !fi.isSymLink();
@@ -601,7 +652,9 @@ void FileOps::transfer(const QStringList &sources, const QString &destDir, bool 
     };
     runJob(move ? QStringLiteral("Movendo") : QStringLiteral("Copiando"),
            move ? QStringLiteral("Movido") : QStringLiteral("Copiado"), job,
-           [this, move](const JobResult &r) { pushUndo(move ? UndoKind::Move : UndoKind::Copy, r.done); });
+           [this, move](const JobResult &r) { pushUndo(move ? UndoKind::Move : UndoKind::Copy, r.done); },
+           (sources.size() == 1 ? QFileInfo(sources.first()).fileName() : QStringLiteral("%1 itens").arg(sources.size()))
+               + QStringLiteral(" → ") + QFileInfo(dest).fileName());
 }
 
 void FileOps::trash(const QStringList &paths)
@@ -610,7 +663,7 @@ void FileOps::trash(const QStringList &paths)
         return;
     Job job = [paths](JobState &state, auto progress) {
         JobResult res;
-        for (int i = 0; i < paths.size() && !state.cancel; ++i) {
+        for (int i = 0; i < paths.size() && !state.stop(); ++i) {
             // especificação freedesktop Trash: ~/.local/share/Trash ou $topdir/.Trash-$uid + .trashinfo
             QString inTrash;
             if (QFile::moveToTrash(paths.at(i), &inTrash))
@@ -631,7 +684,7 @@ void FileOps::deletePermanently(const QStringList &paths)
         return;
     runJob(QStringLiteral("Excluindo"), QStringLiteral("Excluído permanentemente"), [paths](JobState &state, auto progress) {
         JobResult res;
-        for (int i = 0; i < paths.size() && !state.cancel; ++i) {
+        for (int i = 0; i < paths.size() && !state.stop(); ++i) {
             const auto &p = paths.at(i);
             if (removeTree(p)) {
                 const auto info = trashInfoFor(p);
@@ -652,7 +705,7 @@ void FileOps::restoreFromTrash(const QStringList &paths)
         return;
     runJob(QStringLiteral("Restaurando"), QStringLiteral("Restaurado"), [paths](JobState &state, auto progress) {
         JobResult res;
-        for (int i = 0; i < paths.size() && !state.cancel; ++i) {
+        for (int i = 0; i < paths.size() && !state.stop(); ++i) {
             const auto &p = paths.at(i);
             const auto original = trashOriginalPath(p);
             if (original.isEmpty()) {
@@ -835,7 +888,7 @@ void FileOps::undo()
     auto undone = std::make_shared<UndoEntry>(UndoEntry{entry.kind, {}});
     runJob(QStringLiteral("Desfazendo"), QStringLiteral("Desfeito"), [entry, undone](JobState &state, auto progress) {
         JobResult res;
-        for (int i = 0; i < entry.pairs.size() && !state.cancel; ++i) {
+        for (int i = 0; i < entry.pairs.size() && !state.stop(); ++i) {
             const auto &[from, to] = entry.pairs.at(i);
             QString err, inTrash;
             bool ok = false;
@@ -907,7 +960,7 @@ void FileOps::redo()
     auto redone = std::make_shared<UndoEntry>(UndoEntry{entry.kind, {}});
     runJob(QStringLiteral("Refazendo"), QStringLiteral("Refeito"), [entry, redone](JobState &state, auto progress) {
         JobResult res;
-        for (int i = 0; i < entry.pairs.size() && !state.cancel; ++i) {
+        for (int i = 0; i < entry.pairs.size() && !state.stop(); ++i) {
             const auto &[from, to] = entry.pairs.at(i);
             const auto inTrash = entry.trashed.value(i);
             QString err, target = to;
@@ -943,13 +996,13 @@ void FileOps::redo()
     });
 }
 
-void FileOps::runJob(const QString &label, const QString &doneMessage, Job job, std::function<void(const JobResult &)> onDone)
+void FileOps::runJob(const QString &label, const QString &doneMessage, Job job, std::function<void(const JobResult &)> onDone,
+                     const QString &detail)
 {
-    if (m_busy) {
-        emit errorOccurred(QStringLiteral("Aguarde a operação atual terminar"));
+    if (enqueue(label, detail, [=, this] { runJob(label, doneMessage, job, onDone, detail); }))
         return;
-    }
     m_job = std::make_shared<JobState>();
+    m_busyDetail = detail;
     setBusy(true, label);
     setProgress(0);
 
@@ -998,7 +1051,10 @@ void FileOps::setBusy(bool b, const QString &label)
     } else {
         m_bytesPerSec = 0;
         m_etaSeconds = -1;
+        m_busyDetail.clear();
+        QMetaObject::invokeMethod(this, &FileOps::startNext, Qt::QueuedConnection);
     }
+    emit pausedChanged();
     emit busyChanged();
     emit speedChanged();
 }
@@ -1416,6 +1472,8 @@ void FileOps::compress(const QStringList &paths, const QString &format)
     if (paths.isEmpty())
         return;
     const QFileInfo first(paths.first());
+    if (enqueue(QStringLiteral("Compactando"), first.fileName(), [=, this] { compress(paths, format); }))
+        return;
     const auto dir = first.absolutePath();
     const bool zip = format == "zip" && canZip();
     const bool seven = format == "7z" && can7z();
@@ -1462,10 +1520,8 @@ void FileOps::extractAll(const QStringList &archives, const QString &destParent)
 {
     if (archives.isEmpty())
         return;
-    if (m_busy) {
-        emit errorOccurred(QStringLiteral("Aguarde a operação atual terminar"));
+    if (enqueue(QStringLiteral("Extraindo"), QFileInfo(archives.first()).fileName(), [=, this] { extractAll(archives, destParent); }))
         return;
-    }
     m_extractQueue = archives.mid(1);
     m_extractDest = destParent;
     extract(archives.first(), destParent);
@@ -1474,6 +1530,8 @@ void FileOps::extractAll(const QStringList &archives, const QString &destParent)
 void FileOps::extract(const QString &archive, const QString &destParent)
 {
     const QFileInfo fi(archive);
+    if (enqueue(QStringLiteral("Extraindo"), fi.fileName(), [=, this] { extract(archive, destParent); }))
+        return;
     const auto parent = destParent.isEmpty() ? fi.absolutePath() : QDir::cleanPath(destParent);
     QString base = fi.completeBaseName();
     if (base.endsWith(".tar"))
@@ -2239,6 +2297,9 @@ void FileOps::runJobs(const QString &label, QList<ToolJob> jobs, int done, int f
             emit errorOccurred(QStringLiteral("%1: %2 falharam, %3 ok").arg(label).arg(failed).arg(done));
         return;
     }
+    // só a primeira da série espera a vez; as seguintes já são a operação atual
+    if (done + failed == 0 && enqueue(label, QFileInfo(jobs.first().out).fileName(), [=, this] { runJobs(label, jobs); }))
+        return;
     const auto job = jobs.takeFirst();
     setBusy(true, label);
     auto *proc = new QProcess(this);

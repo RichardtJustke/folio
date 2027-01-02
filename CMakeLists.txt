@@ -71,6 +71,7 @@ qt_add_qml_module(folio
         qml/components/MenuButtons.qml
         qml/components/ResizeHandles.qml
         qml/components/Toast.qml
+        qml/components/TransferPanel.qml
         qml/components/BrowserTab.qml
         qml/components/TabStrip.qml
         qml/components/FileListRow.qml

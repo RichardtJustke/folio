@@ -303,10 +303,26 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 8
             Text {
+                id: busyText
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.ops.busyLabel + "…"
-                color: Theme.textDim
+                text: (root.ops.paused ? "Em pausa" : root.ops.busyLabel + "…")
+                      + (root.ops.queue.length > 0 ? " +" + root.ops.queue.length : "")
+                color: busyArea.containsMouse ? Theme.text : Theme.textDim
                 font.pixelSize: 11
+                MouseArea {
+                    id: busyArea
+                    anchors { fill: parent; margins: -6; rightMargin: -100 } // vale também para a barrinha
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: transferPanel.opened ? transferPanel.close() : transferPanel.open()
+                }
+                TransferPanel {
+                    id: transferPanel
+                    ops: root.ops
+                    y: parent.height + 14
+                    x: Math.round((parent.width - width) / 2)
+                    margins: 8
+                }
             }
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
@@ -318,7 +334,13 @@ Item {
                     Behavior on width { NumberAnimation { duration: 120 } }
                 }
             }
-            ToolButton { icon: "process-stop-symbolic"; width: 24; height: 24; onActivated: root.ops.cancel() }
+            ToolButton {
+                visible: root.ops.canPause
+                icon: root.ops.paused ? "media-playback-start-symbolic" : "media-playback-pause-symbolic"
+                width: 24; height: 24
+                onActivated: root.ops.togglePause()
+            }
+            ToolButton { visible: root.ops.canPause; icon: "process-stop-symbolic"; width: 24; height: 24; onActivated: root.ops.cancel() }
         }
 
         Rectangle { // botão "Esvaziar" na Lixeira

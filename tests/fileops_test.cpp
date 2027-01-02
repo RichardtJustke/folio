@@ -205,6 +205,50 @@ private slots:
         QCOMPARE(get("dest/Nova pasta/c.txt"), QByteArray("c"));
     }
 
+    void secondJobWaitsInLine()
+    {
+        for (int i = 0; i < 400; ++i)
+            put(QStringLiteral("muitos/%1").arg(i), "x");
+        put("a.txt", "a");
+        put("b.txt", "b");
+        QDir().mkpath(at("dest2"));
+        m_ops->transfer({at("muitos")}, at("dest"), false);
+        m_ops->transfer({at("a.txt")}, at("dest2"), false);
+        m_ops->transfer({at("b.txt")}, at("dest2"), true);
+        m_ops->trash({at("a.txt")}); // só depois de copiado
+        QCOMPARE(m_ops->queue().size(), 3);
+        QCOMPARE(m_ops->queue().first().toMap().value("detail").toString(), QStringLiteral("a.txt → dest2"));
+        m_ops->removeQueued(1);
+        QTRY_VERIFY_WITH_TIMEOUT(!m_ops->busy() && m_ops->queue().isEmpty(), 20000);
+        QTRY_VERIFY(!QFileInfo::exists(at("a.txt")));
+        QCOMPARE(names("dest/muitos").size(), 400);
+        QCOMPARE(names("dest2"), QStringList{"a.txt"});
+        QCOMPARE(get("b.txt"), QByteArray("b"));
+    }
+
+    void pauseHoldsAndResumes()
+    {
+        for (int i = 0; i < 1500; ++i)
+            put(QStringLiteral("muitos/%1").arg(i), "x");
+        m_ops->transfer({at("muitos")}, at("dest"), false);
+        m_ops->togglePause();
+        QVERIFY(m_ops->paused());
+        QTest::qWait(150); // termina o arquivo que já estava no meio
+        const auto before = names("dest/muitos").size();
+        QTest::qWait(250);
+        QVERIFY(m_ops->busy());
+        QCOMPARE(names("dest/muitos").size(), before);
+        QVERIFY(before < 1500);
+        m_ops->togglePause();
+        wait();
+        QCOMPARE(names("dest/muitos").size(), 1500);
+        // cancelar em pausa não fica preso
+        m_ops->transfer({at("muitos")}, at("."), false);
+        m_ops->togglePause();
+        m_ops->cancel();
+        wait();
+    }
+
     void redoNeverOverwrites()
     {
         put("a.txt", "a");

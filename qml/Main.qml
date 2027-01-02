@@ -808,6 +808,7 @@ Window {
         { id: "paste", label: "Colar", group: "Arquivos", keys: ["Ctrl+V"], when: () => writable, run: () => fileOps.paste(fm.path) },
         { id: "undo", label: "Desfazer", group: "Arquivos", keys: ["Ctrl+Z"], when: () => ready, run: () => fileOps.undo() },
         { id: "redo", label: "Refazer", group: "Arquivos", keys: ["Ctrl+Shift+Z", "Ctrl+Y"], when: () => ready && fileOps.canRedo, run: () => fileOps.redo() },
+        { id: "pauseJob", label: "Pausar/continuar transferência", group: "Arquivos", keys: [], when: () => fileOps.canPause, run: () => fileOps.togglePause() },
         { id: "trash", label: "Mover para a Lixeira", group: "Arquivos", keys: ["Delete"], when: () => ready, run: () => requestDelete(fm.selectedPaths(), false) },
         { id: "delete", label: "Excluir permanentemente", group: "Arquivos", keys: ["Shift+Delete"], when: () => ready, run: () => requestDelete(fm.selectedPaths(), true) },
         { id: "rename", label: "Renomear", group: "Arquivos", keys: ["F2"], when: () => ready && fm.selectedCount >= 1 && !fm.isTrash,
