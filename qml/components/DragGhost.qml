@@ -12,7 +12,7 @@ Item {
 
     readonly property int side: 96
     width: side + 44; height: side + 52
-    x: -width - 400 // fora da vista (grabToImage precisa do item visível na cena)
+    x: -20000 // fora da vista, também com a janela dividida (grabToImage precisa do item visível na cena)
 
     function render(first, all, total, done) {
         const rest = all.filter(e => e.path !== first.path)
