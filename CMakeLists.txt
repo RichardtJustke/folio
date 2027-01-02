@@ -67,6 +67,7 @@ qt_add_qml_module(folio
         qml/components/FolderIcon.qml
         qml/components/GlassMenu.qml
         qml/components/GlassMenuItem.qml
+        qml/components/MenuButtons.qml
         qml/components/ResizeHandles.qml
         qml/components/Toast.qml
         qml/components/BrowserTab.qml

@@ -491,6 +491,27 @@ Item {
     // menu curto: o dia a dia à vista, o resto em "Compactar", "Converter" e "Mais opções"
     GlassMenu {
         id: itemMenu
+        MenuButtons {
+            buttons: {
+                const trash = root.fileModel.isTrash, sel = root.selection, out = []
+                const tip = (label, id, key) => { const k = Theme.keyFor(id, key); return k ? label + " (" + k + ")" : label }
+                if (!trash && !root.inArchive)
+                    out.push({ icon: "edit-cut-symbolic", tip: tip("Recortar", "cut", "Ctrl+X"), run: () => root.ops.cut(sel) })
+                out.push({ icon: "edit-copy-symbolic", tip: tip("Copiar", "copy", "Ctrl+C"), run: () => root.ops.copy(sel) })
+                if (trash) {
+                    out.push({ icon: "edit-undo-symbolic", tip: "Restaurar", run: () => root.ops.restoreFromTrash(sel) })
+                    out.push({ icon: "edit-delete-symbolic", tip: tip("Excluir permanentemente", "delete", "Shift+Delete"), danger: true, run: () => root.requestDelete(sel, true) })
+                } else if (!root.inArchive) {
+                    if (root.singleDir && root.ops.canPaste)
+                        out.push({ icon: "edit-paste-symbolic", tip: "Colar na pasta", run: () => root.ops.paste(sel[0]) })
+                    out.push({ icon: "document-edit-symbolic", tip: tip("Renomear", "rename", "F2"),
+                               run: () => sel.length === 1 ? root.fileModel.renamingPath = sel[0] : root.renameMany(sel) })
+                    out.push({ icon: "user-trash-symbolic", tip: tip("Mover para a Lixeira", "trash", "Delete"), danger: true, run: () => root.requestDelete(sel, false) })
+                }
+                return out
+            }
+        }
+        Separator {}
         GlassMenuItem { text: "Abrir"; onTriggered: root.openSelection() }
         GlassMenuItem {
             text: "Abrir com"; submenu: true
@@ -531,40 +552,10 @@ Item {
             onTriggered: mediaMenu.popup()
         }
         Separator {}
-        GlassMenuItem { text: "Copiar"; onTriggered: root.ops.copy(root.selection) }
-        GlassMenuItem { text: "Recortar"; visible: !root.fileModel.isTrash; onTriggered: root.ops.cut(root.selection) }
-        GlassMenuItem {
-            text: "Colar na Pasta"
-            visible: root.singleDir && !root.fileModel.isTrash && root.ops.canPaste
-            onTriggered: root.ops.paste(root.selection[0])
-        }
         GlassMenuItem {
             text: "Mover para…"
             visible: root.selection.length > 0 && !root.fileModel.isTrash && !root.inArchive
             onTriggered: root.transferTo(root.selection, true)
-        }
-        GlassMenuItem {
-            text: "Renomear…"
-            shortcut: Theme.keyFor("rename", "F2")
-            visible: !root.fileModel.isTrash
-            onTriggered: root.selection.length === 1 ? root.fileModel.renamingPath = root.selection[0]
-                                                      : root.renameMany(root.selection)
-        }
-        Separator {}
-        GlassMenuItem {
-            text: "Restaurar"
-            visible: root.fileModel.isTrash
-            onTriggered: root.ops.restoreFromTrash(root.selection)
-        }
-        GlassMenuItem {
-            text: "Mover para a Lixeira"
-            visible: !root.fileModel.isTrash
-            onTriggered: root.requestDelete(root.selection, false)
-        }
-        GlassMenuItem {
-            text: "Excluir Permanentemente…"
-            visible: root.fileModel.isTrash
-            onTriggered: root.requestDelete(root.selection, true)
         }
         Separator {}
         GlassMenuItem { text: "Mais opções"; submenu: true; onTriggered: moreMenu.popup() }
