@@ -1205,6 +1205,11 @@ bool FileOps::isArchive(const QString &path) const
     return fi.isFile() && kArchiveSuffixes.contains(fi.suffix().toLower());
 }
 
+bool FileOps::isArchiveName(const QString &name)
+{
+    return name.contains(QLatin1Char('.')) && kArchiveSuffixes.contains(name.section(QLatin1Char('.'), -1).toLower());
+}
+
 bool FileOps::isArchiveStatic(const QString &path)
 {
     const QFileInfo fi(path);

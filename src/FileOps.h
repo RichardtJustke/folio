@@ -107,6 +107,7 @@ public:
     Q_INVOKABLE void extract(const QString &archive, const QString &destParent = {});
     Q_INVOKABLE void extractAll(const QStringList &archives, const QString &destParent = {});
     Q_INVOKABLE bool isArchive(const QString &path) const;
+    static bool isArchiveName(const QString &name); // só pelo nome, sem tocar no disco
     static bool isArchiveStatic(const QString &path);
     Q_INVOKABLE bool canZip() const;
     Q_INVOKABLE bool can7z() const;

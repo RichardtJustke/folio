@@ -12,6 +12,10 @@
 #include <QFutureWatcher>
 #include <QJsonValue>
 #include <QMimeDatabase>
+#include <QReadWriteLock>
+
+#include <dirent.h>
+#include <numeric>
 
 #include "Tags.h"
 #include "FileOps.h"
@@ -66,9 +70,103 @@ QDir::Filters filtersFor(bool showHidden)
     return f;
 }
 
-FileEntry makeEntry(const QFileInfo &fi, QDir::Filters filters, bool countChildren, const QDate &today)
+// O que o mime diz de um arquivo, já pronto para a vista
+struct Kind {
+    QString mime, typeName, icon, preview;
+    bool thumb = false;
+};
+
+Kind describeMime(const QMimeType &mime)
 {
-    static const QMimeDatabase mimeDb;
+    Kind k;
+    k.mime = mime.name();
+    k.typeName = mime.comment();
+    if (!k.typeName.isEmpty())
+        k.typeName[0] = k.typeName[0].toUpper();
+    k.icon = mime.iconName() + "," + mime.genericIconName() + ",text-x-generic";
+    k.thumb = Thumbnailer::canThumbnail(k.mime);
+    k.preview = Thumbnailer::isReadableImage(k.mime) ? QStringLiteral("image")
+              : mime.inherits("text/plain") ? QStringLiteral("text")
+              : k.thumb ? QStringLiteral("thumb") : QStringLiteral("icon");
+    return k;
+}
+
+// Perguntar o mime arquivo por arquivo era o que mais pesava em pastas grandes. Arquivos com a mesma
+// extensão têm o mesmo tipo, menos os que o banco reconhece pelo nome inteiro (CMakeLists.txt…).
+Kind kindOf(const QFileInfo &fi)
+{
+    static const QMimeDatabase db;
+    struct Special {
+        QSet<QString> names;     // "cmakelists.txt"
+        QSet<QString> compounds; // "tar.gz"
+        QList<QRegularExpression> globs; // "readme*"
+    };
+    static const Special special = [] {
+        Special s;
+        for (const auto &type : db.allMimeTypes())
+            for (const auto &g : type.globPatterns()) {
+                const auto rest = g.startsWith("*.") ? g.mid(2) : g;
+                const bool wild = rest.contains('*') || rest.contains('?') || rest.contains('[');
+                if (wild)
+                    s.globs.append(QRegularExpression::fromWildcard(g, Qt::CaseInsensitive));
+                else if (!g.startsWith("*."))
+                    s.names.insert(g.toLower());
+                else if (rest.contains('.'))
+                    s.compounds.insert(rest.toLower());
+            }
+        return s;
+    }();
+
+    const auto name = fi.fileName();
+    const int dot = name.lastIndexOf('.');
+    const auto ask = [&] { return describeMime(db.mimeTypeForFile(fi, QMimeDatabase::MatchExtension)); };
+    if (dot <= 0 || !fi.isFile())
+        return ask();
+    const auto lower = name.toLower();
+    if (special.names.contains(lower))
+        return ask();
+    for (const auto &re : special.globs)
+        if (re.match(name).hasMatch())
+            return ask();
+    for (int at = lower.indexOf('.'); at >= 0 && at < dot; at = lower.indexOf('.', at + 1))
+        if (special.compounds.contains(lower.mid(at + 1)))
+            return ask();
+
+    static QReadWriteLock lock;
+    static QHash<QString, Kind> cache;
+    const auto ext = name.mid(dot + 1); // com maiúsculas: ".C" e ".c" são tipos diferentes
+    {
+        QReadLocker l(&lock);
+        if (const auto it = cache.constFind(ext); it != cache.constEnd())
+            return *it;
+    }
+    const auto k = ask();
+    QWriteLocker l(&lock);
+    if (cache.size() > 2000) // extensões sem fim (".0001", ".0002"…)
+        cache.clear();
+    cache.insert(ext, k);
+    return k;
+}
+
+// quantos itens há na pasta, sem abrir nem ordenar cada um
+int countChildren(const QString &path, bool hidden)
+{
+    DIR *d = opendir(QFile::encodeName(path).constData());
+    if (!d)
+        return 0;
+    int n = 0;
+    while (const dirent *e = readdir(d)) {
+        const char *name = e->d_name;
+        if (name[0] == '.' && (!hidden || !name[1] || (name[1] == '.' && !name[2])))
+            continue;
+        ++n;
+    }
+    closedir(d);
+    return n;
+}
+
+FileEntry makeEntry(const QFileInfo &fi, QDir::Filters filters, bool countItems, const QDate &today)
+{
     static const auto glyphs = xdgGlyphs();
 
     FileEntry e;
@@ -86,8 +184,8 @@ FileEntry makeEntry(const QFileInfo &fi, QDir::Filters filters, bool countChildr
         e.extension = dot > 0 ? e.name.mid(dot) : QString();
     }
     if (e.isDir) {
-        if (countChildren)
-            e.itemCount = QDir(e.path).entryList(filters).size();
+        if (countItems)
+            e.itemCount = countChildren(e.path, filters & QDir::Hidden);
         e.icon = QStringLiteral("folder");
         e.glyph = glyphs.value(e.path);
         e.typeName = QStringLiteral("Pasta");
@@ -95,25 +193,16 @@ FileEntry makeEntry(const QFileInfo &fi, QDir::Filters filters, bool countChildr
         e.preview = QStringLiteral("icon");
     } else {
         e.size = fi.size();
-        const auto mime = mimeDb.mimeTypeForFile(fi, QMimeDatabase::MatchExtension);
-        e.mime = mime.name();
-        e.typeName = mime.comment();
-        if (!e.typeName.isEmpty())
-            e.typeName[0] = e.typeName[0].toUpper();
-        e.icon = mime.iconName() + "," + mime.genericIconName() + ",text-x-generic";
-        if (fi.isExecutable() && mime.name() == "application/octet-stream")
+        const auto kind = kindOf(fi);
+        e.mime = kind.mime;
+        e.typeName = kind.typeName;
+        e.icon = kind.icon;
+        e.preview = kind.preview;
+        if (kind.mime == "application/octet-stream" && fi.isExecutable())
             e.icon.prepend("application-x-executable,");
-        e.isArchive = FileOps::isArchiveStatic(fi.absoluteFilePath());
-        if (Thumbnailer::canThumbnail(e.mime))
+        e.isArchive = fi.isFile() && FileOps::isArchiveName(e.name);
+        if (kind.thumb)
             e.thumb = Thumbnailer::encodeId(e.path) + "/" + QString::number(e.modified.toSecsSinceEpoch());
-        if (Thumbnailer::isReadableImage(e.mime))
-            e.preview = QStringLiteral("image");
-        else if (mime.inherits("text/plain"))
-            e.preview = QStringLiteral("text");
-        else if (!e.thumb.isEmpty())
-            e.preview = QStringLiteral("thumb");
-        else
-            e.preview = QStringLiteral("icon");
     }
     return e;
 }
@@ -168,8 +257,27 @@ void sortEntries(QList<FileEntry> &entries, const QString &key, bool desc, bool 
     QCollator collator;
     collator.setNumericMode(true);
     collator.setCaseSensitivity(Qt::CaseInsensitive);
-    auto three = [](auto a, auto b) { return a < b ? -1 : a > b ? 1 : 0; };
-    std::sort(entries.begin(), entries.end(), [&](const FileEntry &a, const FileEntry &b) {
+    // a chave de cada nome é calculada uma vez só, em vez de a cada comparação
+    const bool byType = key == "type";
+    std::vector<QCollatorSortKey> names, types;
+    names.reserve(entries.size());
+    for (const auto &e : std::as_const(entries))
+        names.push_back(collator.sortKey(e.name));
+    if (byType) {
+        QHash<QString, QCollatorSortKey> seen;
+        types.reserve(entries.size());
+        for (const auto &e : std::as_const(entries)) {
+            auto it = seen.constFind(e.typeName);
+            if (it == seen.constEnd())
+                it = seen.insert(e.typeName, collator.sortKey(e.typeName));
+            types.push_back(*it);
+        }
+    }
+    const auto three = [](const auto &a, const auto &b) { return a < b ? -1 : b < a ? 1 : 0; };
+    std::vector<int> order(entries.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::sort(order.begin(), order.end(), [&](int ia, int ib) {
+        const auto &a = std::as_const(entries).at(ia), &b = std::as_const(entries).at(ib);
         if (grouped && a.section != b.section)
             return a.section < b.section;
         if (a.isDir != b.isDir)
@@ -179,12 +287,17 @@ void sortEntries(QList<FileEntry> &entries, const QString &key, bool desc, bool 
             r = three(a.modified, b.modified);
         else if (key == "size")
             r = a.isDir ? three(a.itemCount, b.itemCount) : three(a.size, b.size);
-        else if (key == "type")
-            r = collator.compare(a.typeName, b.typeName);
+        else if (byType)
+            r = types[ia].compare(types[ib]);
         if (r == 0)
-            r = collator.compare(a.name, b.name);
+            r = names[ia].compare(names[ib]);
         return desc ? r > 0 : r < 0;
     });
+    QList<FileEntry> sorted;
+    sorted.reserve(entries.size());
+    for (const int i : order)
+        sorted.append(std::as_const(entries).at(i));
+    entries = std::move(sorted);
 }
 
 QString trashFilesDir()
