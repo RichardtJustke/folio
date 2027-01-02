@@ -76,7 +76,7 @@ Item {
             visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: Theme.dur(150) } }
             anchors.verticalCenter: parent.verticalCenter
-            width: eject.x - 18 - 24 - 8
+            width: eject.x - 18 - 24 - 8 - (free.visible ? free.width + 6 : 0)
             text: root.name
             color: Theme.text
             font.pixelSize: Theme.fontSize
@@ -84,13 +84,22 @@ Item {
         }
     }
 
+    Text { // espaço livre do volume
+        id: free
+        anchors { right: eject.left; rightMargin: eject.visible ? 6 : 0; verticalCenter: parent.verticalCenter }
+        visible: !root.compact && root.freeSpace !== ""
+        text: root.freeSpace.replace(" livres", "")
+        color: Theme.textFaint
+        font.pixelSize: 10
+    }
+
     MouseArea {
         id: mouse
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        ToolTip.visible: root.compact && containsMouse
-        ToolTip.text: root.name
+        ToolTip.visible: containsMouse && (root.compact || root.freeSpace !== "")
+        ToolTip.text: root.freeSpace ? root.name + " · " + root.freeSpace : root.name
         ToolTip.delay: 500
         onClicked: e => e.button === Qt.RightButton ? root.rightClicked(e.x, e.y) : root.clicked()
     }

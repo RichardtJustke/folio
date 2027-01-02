@@ -114,26 +114,6 @@ Rectangle {
 
         footer: Column {
             width: ListView.view.width
-            // ── Espaço Livre ──
-            Repeater {
-                model: root.places
-                delegate: Item {
-                    required property var model
-                    // só mostra o espaço livre para volumes montados (grupo "Locais" exceto Computador)
-                    visible: model.freeSpace && !model.path.startsWith("/") && model.path !== "/" && model.group === "Locais"
-                             && model.placeType !== "unmounted"
-                    width: parent.width
-                    height: visible ? 16 : 0
-                    Text {
-                        visible: !root.compact
-                        anchors { left: parent.left; leftMargin: 48; right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                        text: model.freeSpace || ""
-                        color: Theme.textFaint
-                        font.pixelSize: 10
-                        elide: Text.ElideRight
-                    }
-                }
-            }
             SidebarItem {
                 width: parent.width
                 compact: root.compact
@@ -188,7 +168,7 @@ Rectangle {
             name: model.name
             icon: model.icon
             ejectable: model.ejectable
-            freeSpace: model.freeSpace
+            freeSpace: model.placeType !== "unmounted" && model.group === "Locais" ? model.freeSpace : ""
             selected: model.path === root.currentPath
             onClicked: root.navigate(model.path)
             onEjectClicked: root.places.eject(model.device)
