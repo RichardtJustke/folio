@@ -5,6 +5,8 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QElapsedTimer>
+#include <QQuickItem>
 #include <QQuickWindow>
 
 #include "Config.h"
@@ -64,6 +66,89 @@ void runSnapshot(QQmlApplicationEngine &engine)
         win->grabWindow().save(out);
         QCoreApplication::quit();
     });
+}
+
+// Desenvolvimento: FOLIO_BENCH="/pastaA:/pastaB" mede a interface e sai. Alterna entre as duas pastas
+// (tempo até o primeiro quadro com os arquivos) e depois rola a primeira até o fim (tempo de cada quadro).
+QQuickItem *findItem(QQuickItem *root, const QString &name)
+{
+    if (root->objectName() == name)
+        return root;
+    for (auto *c : root->childItems())
+        if (auto *hit = findItem(c, name))
+            return hit;
+    return nullptr;
+}
+
+void startBench(QQuickWindow *win, const QStringList &dirs);
+
+void runBench(QQmlApplicationEngine &engine)
+{
+    const auto dirs = qEnvironmentVariable("FOLIO_BENCH").split(':', Qt::SkipEmptyParts);
+    if (dirs.size() < 2 || engine.rootObjects().isEmpty())
+        return;
+    if (auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first()))
+        QTimer::singleShot(1500, win, [win, dirs] { startBench(win, dirs); });
+}
+
+void startBench(QQuickWindow *win, const QStringList &dirs)
+{
+    auto *list = findItem(win->contentItem(), "fileList");
+    auto *model = list ? qvariant_cast<QObject *>(list->property("fileModel")) : nullptr;
+    if (!model) {
+        fprintf(stderr, "FOLIO_BENCH: lista não encontrada\n");
+        return QCoreApplication::exit(1);
+    }
+    struct State {
+        QElapsedTimer clock;
+        QList<double> nav, scroll;
+        int step = 0;
+        bool scrolling = false;
+    };
+    const auto st = std::make_shared<State>();
+    const auto report = [](const char *what, QList<double> v) {
+        std::sort(v.begin(), v.end());
+        if (!v.isEmpty())
+            fprintf(stderr, "%s: n=%d mediana=%.1f p95=%.1f max=%.1f ms\n", what, int(v.size()),
+                    v.at(v.size() / 2), v.at(v.size() * 95 / 100), v.last());
+    };
+    constexpr int kNavs = 20;
+    const auto next = [=] {
+        st->clock.start();
+        model->setProperty("path", dirs.at(st->step % 2 ? 0 : 1));
+    };
+    // o quadro é contado depois de desenhado; a listagem chega em outra volta do laço
+    QObject::connect(win, &QQuickWindow::frameSwapped, win, [=] {
+        if (st->scrolling) {
+            st->scroll.append(st->clock.nsecsElapsed() / 1e6);
+            const qreal y = list->property("contentY").toReal() + 90;
+            const qreal end = list->property("contentHeight").toReal() - list->height();
+            if (y > end || st->scroll.size() >= 400) {
+                report("troca de pasta", st->nav);
+                report("quadro ao rolar", st->scroll);
+                return QCoreApplication::exit(0);
+            }
+            st->clock.start();
+            list->setProperty("contentY", y);
+            win->update();
+        }
+    });
+    QObject::connect(model, SIGNAL(entriesChanged()), win, SLOT(update()));
+    auto *watch = new QTimer(win);
+    watch->setInterval(0);
+    QObject::connect(watch, &QTimer::timeout, win, [=] {
+        if (model->property("loading").toBool() || model->property("path").toString() != dirs.at(st->step % 2 ? 0 : 1))
+            return;
+        win->grabWindow(); // força montar e desenhar tudo o que está visível
+        st->nav.append(st->clock.nsecsElapsed() / 1e6);
+        watch->stop();
+        if (++st->step < kNavs)
+            QTimer::singleShot(350, win, [=] { next(); watch->start(); });
+        else
+            QTimer::singleShot(600, win, [=] { st->scrolling = true; st->clock.start(); win->update(); });
+    });
+    next();
+    watch->start();
 }
 
 void setupIconTheme()
@@ -166,10 +251,11 @@ int main(int argc, char *argv[])
 
     engine.loadFromModule("Folio", "Main");
     // em teste (FOLIO_SNAPSHOT) só entra no D-Bus num barramento privado (FOLIO_TEST_BUS)
-    if (qEnvironmentVariableIsEmpty("FOLIO_SNAPSHOT") || !qEnvironmentVariableIsEmpty("FOLIO_TEST_BUS")) {
+    if ((qEnvironmentVariableIsEmpty("FOLIO_SNAPSHOT") && qEnvironmentVariableIsEmpty("FOLIO_BENCH")) || !qEnvironmentVariableIsEmpty("FOLIO_TEST_BUS")) {
         fileManager1->registerOnBus();
         (new FolioInstance(fileManager1))->registerOnBus();
     }
     runSnapshot(engine);
+    runBench(engine);
     return app.exec();
 }

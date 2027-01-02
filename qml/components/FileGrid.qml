@@ -256,6 +256,8 @@ Item {
 
     ListView {
         id: list
+        objectName: "fileList" // medições (FOLIO_BENCH)
+        readonly property FileModel fileModel: root.fileModel
         visible: !root.columnMode
         anchors { left: parent.left; right: parent.right; top: listHeader.bottom; bottom: parent.bottom; leftMargin: root.hMargin; rightMargin: root.hMargin }
         clip: true
